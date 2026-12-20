@@ -1,0 +1,385 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand-orange: #ff6d29;
+  --color-brand-orange-hover: #ff8043;
+  --color-brand-brown: #453027;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --pf-bg: #161316;
+  --pf-bg-glow-1: rgba(255, 109, 41, 0.16);
+  --pf-bg-glow-2: rgba(69, 48, 39, 0.42);
+  --pf-bg-glow-3: rgba(69, 48, 39, 0.25);
+  --pf-header: rgba(22, 19, 22, 0.84);
+  --pf-panel-top: rgba(54, 38, 32, 0.58);
+  --pf-panel-bottom: rgba(34, 25, 23, 0.88);
+  --pf-card-surface: #453027;
+  --pf-strip: rgba(25, 21, 23, 0.92);
+  --pf-summary: rgba(22, 19, 22, 0.55);
+  --pf-control-bg: rgba(22, 19, 22, 0.88);
+  --pf-chip-bg: rgba(255, 255, 255, 0.04);
+  --pf-chip-hover: rgba(255, 255, 255, 0.09);
+  --pf-secondary-btn: rgba(69, 48, 39, 0.52);
+  --pf-secondary-btn-hover: rgba(69, 48, 39, 0.78);
+  --pf-modal-backdrop: rgba(13, 11, 13, 0.82);
+  --pf-modal-stage: #141114;
+  --pf-border: rgba(255, 255, 255, 0.09);
+  --pf-border-strong: rgba(255, 255, 255, 0.16);
+  --pf-text: #ffffff;
+  --pf-text-secondary: #bababa;
+  --pf-text-muted: #9e9590;
+  --pf-placeholder: #78706c;
+  --pf-accent: #ff6d29;
+  --pf-accent-hover: #ff8043;
+  --pf-accent-ink: #161316;
+  --pf-accent-text: #ff8043;
+  --pf-accent-soft: rgba(255, 109, 41, 0.14);
+  --pf-accent-border: rgba(255, 109, 41, 0.36);
+  --pf-formula-grey: #bababa;
+  --pf-scroll-thumb: rgba(186, 186, 186, 0.2);
+  --pf-panel-shadow: 0 20px 50px -24px rgba(0, 0, 0, 0.65);
+  --pf-sheet-shadow:
+    0 24px 60px -18px rgba(0, 0, 0, 0.72),
+    0 6px 18px -6px rgba(0, 0, 0, 0.5),
+    0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --pf-bg: #ffffff;
+  --pf-bg-glow-1: rgba(255, 109, 41, 0.08);
+  --pf-bg-glow-2: rgba(255, 109, 41, 0.04);
+  --pf-bg-glow-3: rgba(22, 19, 22, 0.03);
+  --pf-header: rgba(255, 255, 255, 0.88);
+  --pf-panel-top: #f8f8f8;
+  --pf-panel-bottom: #f5f5f5;
+  --pf-card-surface: #f5f5f5;
+  --pf-strip: #efefef;
+  --pf-summary: #f0f0f0;
+  --pf-control-bg: #ffffff;
+  --pf-chip-bg: rgba(22, 19, 22, 0.04);
+  --pf-chip-hover: rgba(22, 19, 22, 0.09);
+  --pf-secondary-btn: #ededed;
+  --pf-secondary-btn-hover: #e2e2e2;
+  --pf-modal-backdrop: rgba(22, 19, 22, 0.48);
+  --pf-modal-stage: #ededed;
+  --pf-border: rgba(22, 19, 22, 0.1);
+  --pf-border-strong: rgba(22, 19, 22, 0.18);
+  --pf-text: #161316;
+  --pf-text-secondary: #4c4648;
+  --pf-text-muted: #6c6567;
+  --pf-placeholder: #8a8385;
+  --pf-accent: #ff6d29;
+  --pf-accent-hover: #f25f1b;
+  --pf-accent-ink: #ffffff;
+  --pf-accent-text: #e05310;
+  --pf-accent-soft: rgba(255, 109, 41, 0.11);
+  --pf-accent-border: rgba(255, 109, 41, 0.42);
+  --pf-formula-grey: #575153;
+  --pf-scroll-thumb: rgba(22, 19, 22, 0.22);
+  --pf-panel-shadow: 0 14px 36px -22px rgba(22, 19, 22, 0.18);
+  --pf-sheet-shadow:
+    0 20px 44px -18px rgba(22, 19, 22, 0.22),
+    0 4px 14px -4px rgba(22, 19, 22, 0.12),
+    0 0 0 1px rgba(22, 19, 22, 0.1);
+}
+
+@layer base {
+  html {
+    background-color: var(--pf-bg);
+    color: var(--pf-text);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--pf-bg);
+    color: var(--pf-text);
+    background-image:
+      radial-gradient(ellipse 68% 44% at 50% -10%, var(--pf-bg-glow-1), transparent 68%),
+      radial-gradient(ellipse 46% 32% at 88% 12%, var(--pf-bg-glow-2), transparent 62%),
+      radial-gradient(ellipse 42% 30% at 12% 72%, var(--pf-bg-glow-3), transparent 64%);
+    background-repeat: no-repeat;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  @media (display-mode: standalone) {
+    html,
+    body {
+      overscroll-behavior-y: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Smooth themed surface helpers */
+.pf-header {
+  background-color: var(--pf-header);
+  border-color: var(--pf-border);
+  transition: background-color 220ms ease, border-color 220ms ease;
+}
+
+.panel-surface {
+  background: linear-gradient(180deg, var(--pf-panel-top) 0%, var(--pf-panel-bottom) 100%);
+  border: 1px solid var(--pf-border);
+  box-shadow: var(--pf-panel-shadow);
+  transition: background 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.pf-strip {
+  background-color: var(--pf-strip);
+  border-color: var(--pf-border);
+  transition: background-color 220ms ease, border-color 220ms ease;
+}
+
+.pf-summary {
+  background-color: var(--pf-summary);
+  border-color: var(--pf-border);
+  transition: background-color 220ms ease, border-color 220ms ease;
+}
+
+.pf-control {
+  background-color: var(--pf-control-bg);
+  border-color: var(--pf-border);
+  transition: background-color 220ms ease, border-color 220ms ease;
+}
+
+.pf-chip {
+  background-color: var(--pf-chip-bg);
+  border-color: var(--pf-border);
+  color: var(--pf-text-secondary);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.pf-chip:hover:not(:disabled) {
+  background-color: var(--pf-chip-hover);
+  color: var(--pf-text);
+}
+
+.pf-secondary-btn {
+  background-color: var(--pf-secondary-btn);
+  border-color: var(--pf-border-strong);
+  color: var(--pf-text);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.pf-secondary-btn:hover:not(:disabled) {
+  background-color: var(--pf-secondary-btn-hover);
+}
+
+.pf-divider {
+  border-color: var(--pf-border);
+}
+
+.pf-text-primary {
+  color: var(--pf-text);
+}
+
+.pf-text-secondary {
+  color: var(--pf-text-secondary);
+}
+
+.pf-text-muted {
+  color: var(--pf-text-muted);
+}
+
+.pf-accent-text {
+  color: var(--pf-accent-text);
+}
+
+.pf-modal-backdrop {
+  background-color: var(--pf-modal-backdrop);
+}
+
+.pf-modal-stage {
+  background-color: var(--pf-modal-stage);
+}
+
+.pf-accent-surface {
+  background-color: var(--pf-accent-soft);
+  border-color: var(--pf-accent-border);
+}
+
+/* Subtle themed scrollbar for editor and horizontal strips */
+.printflow-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.printflow-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.printflow-scroll::-webkit-scrollbar-thumb {
+  background: var(--pf-scroll-thumb);
+  border-radius: 9999px;
+}
+
+.printflow-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 109, 41, 0.45);
+}
+
+/* Ambient subtle paper shadow for A4 previews */
+.a4-sheet-shadow {
+  box-shadow: var(--pf-sheet-shadow);
+  transition: box-shadow 220ms ease;
+}
+
+/* Exact A4 typography scaling inside miniature preview cells */
+.a4-cell-text {
+  font-family: Helvetica, Arial, sans-serif;
+  color: #1c1816;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Rich text contentEditable formatting rules following active theme */
+.rich-editor {
+  color: var(--pf-text);
+  caret-color: var(--pf-accent);
+  transition: color 220ms ease;
+}
+
+.rich-editor h1 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--pf-text);
+  margin: 0.9em 0 0.35em;
+}
+
+.rich-editor h1:first-child,
+.rich-editor h2:first-child,
+.rich-editor p:first-child {
+  margin-top: 0;
+}
+
+.rich-editor h2 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--pf-text);
+  margin: 0.75em 0 0.3em;
+}
+
+.rich-editor p {
+  margin: 0 0 0.65em;
+}
+
+.rich-editor p[data-block='divider'] {
+  text-align: center;
+  color: var(--pf-text-muted);
+  letter-spacing: 0.2em;
+  margin: 0.8em 0;
+}
+
+.rich-editor strong,
+.rich-editor b {
+  font-weight: 700;
+  color: var(--pf-text);
+}
+
+.rich-editor em,
+.rich-editor i {
+  font-style: italic;
+}
+
+.rich-editor u {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.rich-editor span[data-fs] {
+  line-height: 1.25;
+}
+
+/* Subtle floating physics & math formulas (compositor-only transform) */
+@keyframes formulaDriftA {
+  0% {
+    transform: translate3d(0, 12px, 0) rotate(-1deg);
+  }
+  50% {
+    transform: translate3d(14px, -20px, 0) rotate(1.5deg);
+  }
+  100% {
+    transform: translate3d(0, 12px, 0) rotate(-1deg);
+  }
+}
+
+@keyframes formulaDriftB {
+  0% {
+    transform: translate3d(0, 8px, 0) rotate(1deg);
+  }
+  50% {
+    transform: translate3d(-16px, -22px, 0) rotate(-1.5deg);
+  }
+  100% {
+    transform: translate3d(0, 8px, 0) rotate(1deg);
+  }
+}
+
+@keyframes formulaDriftC {
+  0% {
+    transform: translate3d(-6px, 14px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(12px, -16px, 0) rotate(1deg);
+  }
+  100% {
+    transform: translate3d(-6px, 14px, 0) rotate(0deg);
+  }
+}
+
+.formula-float-a {
+  animation-name: formulaDriftA;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.formula-float-b {
+  animation-name: formulaDriftB;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.formula-float-c {
+  animation-name: formulaDriftC;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
