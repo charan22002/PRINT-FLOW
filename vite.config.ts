@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'CJ PrintFlow',
           short_name: 'PrintFlow',
           description:
-            'Smart Print Sequence. Paste. Arrange. Print. Cut. Read. Convert long text and stories into Normal or Micro Layout A4 documents ready for printing.',
+            'Turn long text and stories into print-ready A4 sheets. Arrange pages, print, cut, and read in sequence.',
           theme_color: '#161316',
           background_color: '#161316',
           display: 'standalone',
