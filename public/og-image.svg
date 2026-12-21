@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#092b25"/>
+      <stop offset="1" stop-color="#061c19"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(165 315) rotate(90) scale(290 350)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1b6651" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#1b6651" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#background)"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <path d="M0 510C250 440 370 635 660 540s385-23 540-90v180H0z" fill="#0c382f" opacity=".38"/>
+  <rect x="64" y="64" width="1072" height="502" rx="28" fill="none" stroke="#b2d8c4" stroke-opacity=".13"/>
+  <rect x="114" y="200" width="232" height="232" rx="35" fill="#ffffff" fill-opacity=".08" stroke="#ffffff" stroke-opacity=".18"/>
+  <image href="icon.svg" x="138" y="224" width="184" height="184"/>
+  <path d="M410 151v328" stroke="#b2d8c4" stroke-opacity=".2"/>
+  <text x="458" y="183" fill="#9dd4b1" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" letter-spacing="3">FIELD SALES &amp; EMI MANAGEMENT</text>
+  <text x="458" y="254" fill="#f3f8f4" font-family="Arial, Helvetica, sans-serif" font-size="52" font-weight="700">FieldMate Lite</text>
+  <text x="458" y="310" fill="#e1eee5" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="500">Smart Field Sales &amp;</text>
+  <text x="458" y="353" fill="#e1eee5" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="500">EMI Management</text>
+  <text x="458" y="402" fill="#bbccc0" font-family="Arial, Helvetica, sans-serif" font-size="19">Smart Field Sales &amp; EMI Management tool for</text>
+  <text x="458" y="431" fill="#bbccc0" font-family="Arial, Helvetica, sans-serif" font-size="19">personal fieldwork tracking, customers,</text>
+  <text x="458" y="460" fill="#bbccc0" font-family="Arial, Helvetica, sans-serif" font-size="19">follow-ups, and recovery collections.</text>
+  <path d="M458 487h618" stroke="#b2d8c4" stroke-opacity=".17"/>
+  <circle cx="470" cy="521" r="5" fill="#77c992"/>
+  <text x="488" y="527" fill="#9eb9a8" font-family="Arial, Helvetica, sans-serif" font-size="18">field-mate-lite.vercel.app</text>
+</svg>
