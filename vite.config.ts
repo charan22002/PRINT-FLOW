@@ -26,7 +26,7 @@ export default defineConfig(() => {
           description:
             'Smart Print Sequence. Paste. Arrange. Print. Cut. Read. Convert long text and stories into Normal or Micro Layout A4 documents ready for printing.',
           theme_color: '#161316',
-          background_color: '#161316',
+          background_color: '#000000',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',

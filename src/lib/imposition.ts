@@ -753,9 +753,31 @@ export function buildDuplexSheets(
   const numGroups = Math.ceil(contentPages.length / groupSize);
   const totalPaddedPages = numGroups * groupSize;
 
+  // Map each physical page position number to its sequential content index in the cut reading order.
+  // Example for [1, 6, 2, 5, 3, 8, 4, 7]:
+  //   Position 1 (Front TL) <- Chunk 1 (index 0)
+  //   Position 6 (Back  TL) <- Chunk 2 (index 1)
+  //   Position 2 (Front TR) <- Chunk 3 (index 2)
+  //   Position 5 (Back  TR) <- Chunk 4 (index 3)
+  //   Position 3 (Front BL) <- Chunk 5 (index 4)
+  //   Position 8 (Back  BL) <- Chunk 6 (index 5)
+  //   Position 4 (Front BR) <- Chunk 7 (index 6)
+  //   Position 7 (Back  BR) <- Chunk 8 (index 7)
+  const readingIndexByPageNumber = new Map<number, number>();
+  for (let g = 0; g < numGroups; g++) {
+    const b = g * groupSize;
+    for (let readingIdx = 0; readingIdx < groupSize; readingIdx++) {
+      readingIndexByPageNumber.set(b + sequenceTemplate[readingIdx], b + readingIdx);
+    }
+  }
+
   const getPage = (pageNum: number): LogicalPage => {
-    const existing = contentPages[pageNum - 1];
-    if (existing) return existing;
+    const contentIdx = readingIndexByPageNumber.get(pageNum);
+    const existing = contentIdx !== undefined ? contentPages[contentIdx] : undefined;
+    if (existing) {
+      // Keep original contentPages untouched while displaying the physical slot's position number
+      return { ...existing, pageNumber: pageNum };
+    }
     return createBlankPage(pageNum, false);
   };
 

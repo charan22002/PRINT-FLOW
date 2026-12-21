@@ -9,9 +9,12 @@ function getCellOrigin(slot: ImposedSlot, geometry: PageGeometry): { x: number; 
   return { x, y };
 }
 
+export const DEFAULT_PDF_FILENAME = 'PrintFlow.pdf';
+
 /**
  * Sanitizes a user-supplied filename and enforces ONLY the requested extension.
- * Never adds default prefixes or branding suffixes.
+ * Preserves the exact custom name entered by the user and adds `.pdf` only if missing.
+ * When empty for PDF exports, falls back to `PrintFlow.pdf`.
  */
 export function normalizeDownloadFilename(rawName: string, extension: 'pdf' | 'docx'): string {
   const suffix = `.${extension}`;
@@ -19,6 +22,13 @@ export function normalizeDownloadFilename(rawName: string, extension: 'pdf' | 'd
     .trim()
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
     .replace(/\s+/g, ' ');
+
+  if (extension === 'pdf') {
+    while (/\.pdf$/i.test(cleaned)) {
+      cleaned = cleaned.replace(/\.pdf$/i, '').trim();
+    }
+    return cleaned.length > 0 ? `${cleaned}${suffix}` : DEFAULT_PDF_FILENAME;
+  }
 
   while (/\.(pdf|docx)$/i.test(cleaned)) {
     cleaned = cleaned.replace(/\.(pdf|docx)$/i, '').trim();

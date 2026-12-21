@@ -1,6 +1,6 @@
 {
   "name": "PRINTFLOW",
-  "description": "Smart Xerox Sequence Generator. Paste. Arrange. Print. Cut. Read. Convert long text and stories into duplex A4 sheets ready for printing, cutting, and continuous reading.",
+  "description": "Turn long text and stories into print-ready A4 sheets. Arrange pages, print, cut, and read in sequence.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

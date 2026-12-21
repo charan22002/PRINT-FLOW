@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, X } from 'lucide-react';
-import { normalizeDownloadFilename } from '../lib/pdfGenerator';
+import { DEFAULT_PDF_FILENAME, normalizeDownloadFilename } from '../lib/pdfGenerator';
 
 interface RenameDownloadModalProps {
   format: 'pdf' | 'docx' | null;
+  defaultPdfName?: string;
   isBusy: boolean;
   onClose: () => void;
   onConfirm: (finalFilename: string) => void;
@@ -11,6 +12,7 @@ interface RenameDownloadModalProps {
 
 export function RenameDownloadModal({
   format,
+  defaultPdfName = '',
   isBusy,
   onClose,
   onConfirm,
@@ -20,12 +22,13 @@ export function RenameDownloadModal({
 
   useEffect(() => {
     if (!format) return;
-    setNameInput('');
+    setNameInput(format === 'pdf' ? defaultPdfName : '');
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
+      inputRef.current?.select();
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [format]);
+  }, [format, defaultPdfName]);
 
   useEffect(() => {
     if (!format) return;
@@ -41,6 +44,8 @@ export function RenameDownloadModal({
   const finalFilename = normalizeDownloadFilename(nameInput, format);
   const isValidName = finalFilename.length > 0;
   const label = format === 'pdf' ? 'PDF' : 'Word';
+  const placeholder =
+    format === 'pdf' ? DEFAULT_PDF_FILENAME.replace(/\.pdf$/i, '') : 'My Stories';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +103,7 @@ export function RenameDownloadModal({
                 type="text"
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
-                placeholder="My Stories"
+                placeholder={placeholder}
                 autoComplete="off"
                 className="pf-text-primary min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm placeholder:text-[var(--pf-placeholder)] focus:outline-none"
               />

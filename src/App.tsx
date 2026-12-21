@@ -163,6 +163,7 @@ export default function App() {
   const [highlightedPage, setHighlightedPage] = useState<number | null>(null);
   const [inspectedPageNumber, setInspectedPageNumber] = useState<number | null>(null);
   const [renameModalFormat, setRenameModalFormat] = useState<'pdf' | 'docx' | null>(null);
+  const [preferredPdfName, setPreferredPdfName] = useState<string>('');
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
@@ -338,6 +339,9 @@ export default function App() {
 
       try {
         const file = await buildExportFile(format, finalFilename);
+        if (format === 'pdf') {
+          setPreferredPdfName(finalFilename.replace(/\.pdf$/i, ''));
+        }
         triggerBrowserDownload(file, finalFilename);
         setRenameModalFormat(null);
         setFeedback({
@@ -1079,6 +1083,7 @@ export default function App() {
 
         <RenameDownloadModal
           format={renameModalFormat}
+          defaultPdfName={preferredPdfName}
           isBusy={isExportingPdf || isExportingDocx}
           onClose={() => setRenameModalFormat(null)}
           onConfirm={handleConfirmDownload}
@@ -1086,6 +1091,10 @@ export default function App() {
 
         <WhatsAppShareModal
           isOpen={isShareModalOpen}
+          defaultPdfName={preferredPdfName}
+          onPdfFilenameChange={(name) =>
+            setPreferredPdfName(name.replace(/\.pdf$/i, ''))
+          }
           onClose={() => setIsShareModalOpen(false)}
           onBuildFile={buildExportFile}
         />

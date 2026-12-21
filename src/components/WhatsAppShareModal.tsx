@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, ExternalLink, MessageCircle, X } from 'lucide-react';
-import { normalizeDownloadFilename, triggerBrowserDownload } from '../lib/pdfGenerator';
+import {
+  DEFAULT_PDF_FILENAME,
+  normalizeDownloadFilename,
+  triggerBrowserDownload,
+} from '../lib/pdfGenerator';
 
 interface WhatsAppShareModalProps {
   isOpen: boolean;
+  defaultPdfName?: string;
+  onPdfFilenameChange?: (filename: string) => void;
   onClose: () => void;
   onBuildFile: (format: 'pdf' | 'docx', filename: string) => Promise<File>;
 }
 
-const WHATSAPP_SHARE_MESSAGE =
-  'Hello! I am sharing a document created using CJ PrintFlow.\n\nDeveloped by CJ';
+const WHATSAPP_FALLBACK_MESSAGE = 'Hello! I am sharing a document created using CJ PrintFlow.';
 
 function sanitizePhoneDigits(input: string): string {
   return input.replace(/\D/g, '');
@@ -17,6 +22,8 @@ function sanitizePhoneDigits(input: string): string {
 
 export function WhatsAppShareModal({
   isOpen,
+  defaultPdfName = '',
+  onPdfFilenameChange,
   onClose,
   onBuildFile,
 }: WhatsAppShareModalProps) {
@@ -33,8 +40,8 @@ export function WhatsAppShareModal({
   useEffect(() => {
     if (!isOpen) return;
     setStatus(null);
-    setNameInput('');
-  }, [isOpen]);
+    setNameInput(defaultPdfName);
+  }, [isOpen, defaultPdfName]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -51,20 +58,14 @@ export function WhatsAppShareModal({
   const isNameValid = finalFilename.length > 0;
   const digits = sanitizePhoneDigits(phone);
   const isPhoneValid = digits.length >= 10 && digits.length <= 15;
+  const placeholder =
+    format === 'pdf' ? DEFAULT_PDF_FILENAME.replace(/\.pdf$/i, '') : 'My Stories';
 
-  const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(WHATSAPP_SHARE_MESSAGE)}`;
+  const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(WHATSAPP_FALLBACK_MESSAGE)}`;
 
   const handleShare = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isBusy) return;
-
-    if (!isPhoneValid) {
-      setStatus({
-        kind: 'error',
-        message: 'Enter a valid mobile number including country code (e.g., +91 9876543210).',
-      });
-      return;
-    }
 
     if (!isNameValid) {
       setStatus({
@@ -80,6 +81,11 @@ export function WhatsAppShareModal({
     try {
       const file = await onBuildFile(format, finalFilename);
 
+      if (format === 'pdf') {
+        onPdfFilenameChange?.(finalFilename);
+      }
+
+      // Share the actual generated document file directly via Android/iOS native Web Share API
       const canNativeFileShare =
         typeof navigator !== 'undefined' &&
         typeof navigator.share === 'function' &&
@@ -91,11 +97,10 @@ export function WhatsAppShareModal({
           await navigator.share({
             files: [file],
             title: finalFilename,
-            text: WHATSAPP_SHARE_MESSAGE,
           });
           setStatus({
             kind: 'native-shared',
-            message: `Share sheet opened with ${finalFilename}. Select WhatsApp to send the attached file.`,
+            message: `Share sheet opened with ${finalFilename}. Select WhatsApp to send it as a ${format.toUpperCase()} document attachment.`,
           });
           return;
         } catch (shareErr) {
@@ -105,11 +110,14 @@ export function WhatsAppShareModal({
         }
       }
 
+      // Fallback when browser does not support native file sharing
       triggerBrowserDownload(file, finalFilename);
       setStatus({
         kind: 'downloaded-fallback',
-        message: `${finalFilename} was downloaded to your device. Browsers cannot auto-attach files to WhatsApp — click Open WhatsApp Chat below and attach the downloaded file manually.`,
-        waUrl,
+        message: isPhoneValid
+          ? `${finalFilename} was downloaded to your device. Attach this file inside WhatsApp to send it as a document.`
+          : `${finalFilename} was downloaded to your device. This browser cannot share files directly — open WhatsApp and attach ${finalFilename} as a document.`,
+        waUrl: isPhoneValid ? waUrl : undefined,
       });
     } catch (err) {
       setStatus({
@@ -229,13 +237,23 @@ export function WhatsAppShareModal({
                   setNameInput(e.target.value);
                   setStatus(null);
                 }}
-                placeholder="My Stories"
+                placeholder={placeholder}
+                autoComplete="off"
                 className="pf-text-primary min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-sm placeholder:text-[var(--pf-placeholder)] focus:outline-none"
               />
               <span className="pf-divider pf-text-secondary shrink-0 select-none border-l bg-[var(--pf-chip-bg)] px-3 py-2.5 font-mono text-xs">
                 .{format}
               </span>
             </div>
+            <p className="pf-text-muted mt-2 text-xs">
+              {isNameValid ? (
+                <>
+                  Shares as <span className="pf-text-primary font-mono">{finalFilename}</span>
+                </>
+              ) : (
+                'Enter a file name before sharing.'
+              )}
+            </p>
           </div>
 
           {status && (
@@ -286,7 +304,7 @@ export function WhatsAppShareModal({
           </button>
           <button
             type="submit"
-            disabled={isBusy}
+            disabled={isBusy || !isNameValid}
             className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#FF6D29] px-4 text-xs font-semibold text-[#161316] transition-colors hover:bg-[#FF8043] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
