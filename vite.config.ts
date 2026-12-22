@@ -77,7 +77,35 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'gstatic-fonts-cache',
                 expiration: {
-                  maxEntries: 10,
+                  maxEntries: 120,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/(fonts|wasm)\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'printflow-unicode-assets',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/gh\/(notofonts|google\/fonts)\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'noto-cjk-cdn-cache',
+                expiration: {
+                  maxEntries: 12,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {

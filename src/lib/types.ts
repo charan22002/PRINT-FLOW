@@ -115,11 +115,104 @@ export function getColumnWidthPt(geometry: PageGeometry, pageColumns: PageColumn
 /** Backwards-compatible default A4 4-up geometry alias */
 export const A4_GEOMETRY: PageGeometry = GEOMETRY_BY_LAYOUT[4];
 
-export type BlockKind = 'heading1' | 'heading2' | 'paragraph' | 'divider';
+export type TextAlign = 'left' | 'center' | 'right' | 'justify';
+
+export type SupportedImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+
+export type ImageWrapMode = 'block' | 'left' | 'right';
+
+export interface DocumentImage {
+  id: string;
+  /** Base64 data URL (PNG, JPEG, or WEBP) */
+  dataUrl: string;
+  mimeType: SupportedImageMime;
+  /** Original pixel dimensions used to lock aspect ratio */
+  naturalWidth: number;
+  naturalHeight: number;
+  /** Rendered width relative to column/content width (0.15 .. 1.0) */
+  widthFraction: number;
+  /** Horizontal alignment within the column/page */
+  align: 'left' | 'center' | 'right';
+  /** Optional text wrapping mode around the image */
+  wrap?: ImageWrapMode;
+  /** Optional horizontal nudge within free space (-1.0 .. 1.0) */
+  offsetXFraction?: number;
+  /** Optional label/alt text */
+  alt?: string;
+}
+
+export interface BoxStyle {
+  bgColor?: string;
+  borderColor?: string;
+  borderTopColor?: string;
+  borderRightColor?: string;
+  borderBottomColor?: string;
+  borderLeftColor?: string;
+  borderWidthPt?: number;
+  borderTopWidthPt?: number;
+  borderRightWidthPt?: number;
+  borderBottomWidthPt?: number;
+  borderLeftWidthPt?: number;
+  paddingXPt?: number;
+  paddingYPt?: number;
+  borderRadiusPt?: number;
+  lineHeightMult?: number;
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+}
+
+export interface RichTableCell {
+  content: string;
+  style?: BoxStyle;
+  align?: TextAlign;
+  colSpan?: number;
+  isHeader?: boolean;
+}
+
+export interface RichTableRow {
+  cells: RichTableCell[];
+}
+
+export interface RichBoxData {
+  id: string;
+  kind: 'box' | 'table';
+  style: BoxStyle;
+  /** Optional leading icon/image ID inside an information box */
+  iconImageId?: string;
+  /** Canonical PrintFlow markup for box inner content */
+  content?: string;
+  /** Structured rows/cells when kind === 'table' */
+  rows?: RichTableRow[];
+}
+
+export type BlockKind =
+  | 'heading1'
+  | 'heading2'
+  | 'paragraph'
+  | 'listItem'
+  | 'divider'
+  | 'image'
+  | 'box'
+  | 'table';
 
 export interface ParsedBlock {
   kind: BlockKind;
   text: string;
+  /** Optional explicit text alignment for headings and paragraphs */
+  align?: TextAlign;
+  /** Optional line-height multiplier (e.g. 1.15, 1.5, 2.0) */
+  lineHeightMult?: number;
+  /** Optional paragraph spacing before/after in pt */
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+  /** Optional list bullet/number marker when kind === 'listItem' */
+  listMarker?: string;
+  /** Optional nesting level (0..4) when kind === 'listItem' */
+  listIndentLevel?: number;
+  /** Image ID when kind === 'image' */
+  imageId?: string;
+  /** Box/table ID when kind === 'box' | 'table' */
+  boxId?: string;
 }
 
 export interface InlineSpan {
@@ -129,12 +222,29 @@ export interface InlineSpan {
   underline: boolean;
   /** Optional explicit font size in pt when overridden for this specific text run */
   fontSizePt?: number;
+  /** Optional vertical script position for mathematical/chemical formulas */
+  script?: 'sup' | 'sub';
+  /** Optional text foreground color (#RRGGBB) */
+  color?: string;
+  /** Optional text highlight/background color (#RRGGBB) */
+  highlight?: string;
+  /** Optional sanitized font family name */
+  fontFamily?: string;
+}
+
+export interface RenderedBoxRect {
+  xPt: number;
+  yPt: number;
+  widthPt: number;
+  heightPt: number;
+  style: BoxStyle;
+  isTableCell?: boolean;
 }
 
 export interface PageLine {
   /** Plain visible text of the line (without inline markers) */
   text: string;
-  /** Styled spans preserving inline bold, italic, and underline formatting */
+  /** Styled spans preserving inline bold, italic, underline, color, highlight, font */
   runs: InlineSpan[];
   kind: BlockKind;
   /** Which column inside the logical page (0 = left/full, 1 = right) */
@@ -154,6 +264,37 @@ export interface PageLine {
   isBold: boolean;
   /** Whether this line begins a new paragraph block (for DOCX grouping) */
   startsBlock: boolean;
+  /** Base paragraph direction detected via UAX #9 first strong character */
+  direction?: 'ltr' | 'rtl';
+  /** Explicit horizontal alignment (undefined = natural LTR left / RTL right) */
+  align?: TextAlign;
+  /** Original index in DocumentPlan.blocks for lossless page-wise editing */
+  sourceBlockIndex?: number;
+  /** Optional custom paragraph spacing inherited from Word */
+  lineHeightMult?: number;
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+  /** List metadata for faithful list export */
+  listMarker?: string;
+  listIndentLevel?: number;
+  /** Image payload when kind === 'image' */
+  image?: DocumentImage;
+  /** Computed image display width in pt when kind === 'image' */
+  imageWidthPt?: number;
+  /** Computed image display height in pt when kind === 'image' */
+  imageHeightPt?: number;
+  /** Computed image X offset inside column in pt when kind === 'image' */
+  imageXOffsetPt?: number;
+  /** Box/table geometry rendered behind text lines */
+  boxRect?: RenderedBoxRect;
+  /** Owning rich box/table ID so page editing & DOCX export keep boxes intact */
+  boxId?: string;
+  /** Attached on the anchor line of a box/table for DOCX native export */
+  boxData?: RichBoxData;
+  /** True on background/anchor lines that should not emit duplicate plain text */
+  isBoxAnchor?: boolean;
+  /** True on inner lines that belong to a box/table (prevents double-counting in canonical edits) */
+  inBox?: boolean;
 }
 
 export interface LogicalPage {

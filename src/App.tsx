@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
   Bold,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
   FileText,
+  ImagePlus,
   Italic,
   MessageCircle,
   Minus,
   Plus,
+  Redo2,
+  TextSelect,
   Trash2,
   Underline,
+  Undo2,
 } from 'lucide-react';
 import { Header } from './components/Header';
 import { A4SheetPreview } from './components/A4SheetPreview';
@@ -22,6 +30,7 @@ import { FloatingFormulasBackground } from './components/FloatingFormulasBackgro
 import { ScrollNavButtons } from './components/ScrollNavButtons';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PageInspectorModal } from './components/PageInspectorModal';
+import { PageEditorModal } from './components/PageEditorModal';
 import { RenameDownloadModal } from './components/RenameDownloadModal';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import {
@@ -32,11 +41,37 @@ import {
 import {
   buildDocumentPlan,
   getDefaultSequence,
+  replaceLogicalPageInDocument,
+  serializePageToCanonical,
   validateSequenceTemplate,
 } from './lib/imposition';
 import { generatePrintPdf, triggerBrowserDownload } from './lib/pdfGenerator';
 import { generatePrintDocx } from './lib/docxGenerator';
-import type { DocumentMode, ImposedSlot, PageColumns, PagesPerSheet } from './lib/types';
+import type {
+  DocumentImage,
+  DocumentMode,
+  ImposedSlot,
+  LogicalPage,
+  PageColumns,
+  PagesPerSheet,
+  RichBoxData,
+  TextAlign,
+} from './lib/types';
+
+interface EditorSnapshot {
+  text: string;
+  images: Record<string, DocumentImage>;
+  boxes: Record<string, RichBoxData>;
+}
+
+interface EditorHistoryState {
+  past: EditorSnapshot[];
+  present: EditorSnapshot;
+  future: EditorSnapshot[];
+}
+
+const MAX_HISTORY_ENTRIES = 80;
+const TYPING_COALESCE_MS = 600;
 
 type ThemeMode = 'dark' | 'light';
 
@@ -129,6 +164,15 @@ function readInitialColumns(): PageColumns {
   return 1;
 }
 
+const LEGACY_DEFAULT_SEQ_6: readonly number[] = [1, 8, 2, 7, 3, 10, 4, 9, 5, 12, 6, 11];
+
+function isLegacyDefaultSequence6(seq: readonly number[]): boolean {
+  return (
+    seq.length === LEGACY_DEFAULT_SEQ_6.length &&
+    seq.every((n, idx) => n === LEGACY_DEFAULT_SEQ_6[idx])
+  );
+}
+
 function readSavedSequence(layout: PagesPerSheet): number[] {
   const key = layout === 6 ? STORAGE_KEY_SEQ_6 : STORAGE_KEY_SEQ_4;
   try {
@@ -136,6 +180,9 @@ function readSavedSequence(layout: PagesPerSheet): number[] {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && validateSequenceTemplate(parsed).isValid) {
+        if (layout === 6 && isLegacyDefaultSequence6(parsed)) {
+          return getDefaultSequence(6);
+        }
         return parsed;
       }
     }
@@ -146,7 +193,11 @@ function readSavedSequence(layout: PagesPerSheet): number[] {
 }
 
 export default function App() {
-  const [text, setText] = useState<string>('');
+  const [history, setHistory] = useState<EditorHistoryState>(() => ({
+    past: [],
+    present: { text: '', images: {}, boxes: {} },
+    future: [],
+  }));
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [documentMode, setDocumentMode] = useState<DocumentMode>(readInitialMode);
   const [fontSizePt] = useState<number>(readInitialFontSize);
@@ -162,6 +213,7 @@ export default function App() {
   const [activeNormalPageIdx, setActiveNormalPageIdx] = useState<number>(0);
   const [highlightedPage, setHighlightedPage] = useState<number | null>(null);
   const [inspectedPageNumber, setInspectedPageNumber] = useState<number | null>(null);
+  const [editingPageNumber, setEditingPageNumber] = useState<number | null>(null);
   const [renameModalFormat, setRenameModalFormat] = useState<'pdf' | 'docx' | null>(null);
   const [preferredPdfName, setPreferredPdfName] = useState<string>('');
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
@@ -177,6 +229,16 @@ export default function App() {
     null
   );
   const editorRef = useRef<RichTextEditorHandle>(null);
+  const historyRef = useRef<EditorHistoryState>(history);
+  const lastTypingCommitRef = useRef<number>(0);
+
+  historyRef.current = history;
+
+  const text = history.present.text;
+  const images = history.present.images;
+  const boxes = history.present.boxes;
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
 
   const isNormalMode = documentMode === 'normal';
   const activeSequence = sequencesByLayout[pagesPerSheet];
@@ -245,11 +307,20 @@ export default function App() {
     }
   }, [sequencesByLayout]);
 
-  // Single source of truth: text + mode + fontSize + saved sequence + layout + columns
+  // Single source of truth: text + images + boxes + mode + fontSize + saved sequence + layout + columns
   const plan = useMemo(
     () =>
-      buildDocumentPlan(text, fontSizePt, activeSequence, pagesPerSheet, pageColumns, documentMode),
-    [text, fontSizePt, activeSequence, pagesPerSheet, pageColumns, documentMode]
+      buildDocumentPlan(
+        text,
+        fontSizePt,
+        activeSequence,
+        pagesPerSheet,
+        pageColumns,
+        documentMode,
+        images,
+        boxes
+      ),
+    [text, images, boxes, fontSizePt, activeSequence, pagesPerSheet, pageColumns, documentMode]
   );
 
   const sheetCount = plan.sheets.length;
@@ -383,6 +454,144 @@ export default function App() {
     editorRef.current?.applyFontSize(FONT_SIZE_OPTIONS[nextIdx]);
   };
 
+  const handleCanonicalChange = useCallback((nextText: string, commitImmediately = false) => {
+    const now = Date.now();
+    setHistory((prev) => {
+      if (prev.present.text === nextText) return prev;
+      const shouldCoalesce =
+        !commitImmediately &&
+        now - lastTypingCommitRef.current < TYPING_COALESCE_MS &&
+        prev.past.length > 0;
+      lastTypingCommitRef.current = now;
+      if (shouldCoalesce) {
+        return {
+          past: prev.past,
+          present: { ...prev.present, text: nextText },
+          future: [],
+        };
+      }
+      return {
+        past: [...prev.past.slice(-(MAX_HISTORY_ENTRIES - 1)), prev.present],
+        present: { ...prev.present, text: nextText },
+        future: [],
+      };
+    });
+  }, []);
+
+  const handleImagesChange = useCallback(
+    (
+      updater: (prev: Record<string, DocumentImage>) => Record<string, DocumentImage>,
+      nextText?: string
+    ) => {
+      setHistory((prev) => {
+        const nextImages = updater(prev.present.images);
+        const resolvedText = nextText !== undefined ? nextText : prev.present.text;
+        return {
+          past: [...prev.past.slice(-(MAX_HISTORY_ENTRIES - 1)), prev.present],
+          present: { ...prev.present, text: resolvedText, images: nextImages },
+          future: [],
+        };
+      });
+      lastTypingCommitRef.current = 0;
+    },
+    []
+  );
+
+  const handleBoxesChange = useCallback(
+    (
+      updater: (prev: Record<string, RichBoxData>) => Record<string, RichBoxData>,
+      nextText?: string
+    ) => {
+      setHistory((prev) => {
+        const nextBoxes = updater(prev.present.boxes);
+        const resolvedText = nextText !== undefined ? nextText : prev.present.text;
+        return {
+          past: [...prev.past.slice(-(MAX_HISTORY_ENTRIES - 1)), prev.present],
+          present: { ...prev.present, text: resolvedText, boxes: nextBoxes },
+          future: [],
+        };
+      });
+      lastTypingCommitRef.current = 0;
+    },
+    []
+  );
+
+  const handleRichImport = useCallback(
+    (
+      nextText: string,
+      addedImages: Record<string, DocumentImage>,
+      addedBoxes: Record<string, RichBoxData>
+    ) => {
+      setHistory((prev) => ({
+        past: [...prev.past.slice(-(MAX_HISTORY_ENTRIES - 1)), prev.present],
+        present: {
+          text: nextText,
+          images: { ...prev.present.images, ...addedImages },
+          boxes: { ...prev.present.boxes, ...addedBoxes },
+        },
+        future: [],
+      }));
+      lastTypingCommitRef.current = 0;
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    const current = historyRef.current;
+    if (current.past.length === 0) return;
+    const previous = current.past[current.past.length - 1];
+    const nextPast = current.past.slice(0, -1);
+    const nextHistory: EditorHistoryState = {
+      past: nextPast,
+      present: previous,
+      future: [current.present, ...current.future.slice(0, MAX_HISTORY_ENTRIES - 1)],
+    };
+    historyRef.current = nextHistory;
+    lastTypingCommitRef.current = 0;
+    setHistory(nextHistory);
+    editorRef.current?.replaceContent(previous.text, previous.images, previous.boxes);
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    const current = historyRef.current;
+    if (current.future.length === 0) return;
+    const next = current.future[0];
+    const nextFuture = current.future.slice(1);
+    const nextHistory: EditorHistoryState = {
+      past: [...current.past.slice(-(MAX_HISTORY_ENTRIES - 1)), current.present],
+      present: next,
+      future: nextFuture,
+    };
+    historyRef.current = nextHistory;
+    lastTypingCommitRef.current = 0;
+    setHistory(nextHistory);
+    editorRef.current?.replaceContent(next.text, next.images, next.boxes);
+  }, []);
+
+  // Global keyboard shortcuts for Undo/Redo when page editor modal & text inputs aren't focused
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (editingPageNumber !== null || renameModalFormat !== null || isShareModalOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (target.isContentEditable) return; // RichTextEditor handles its own shortcuts
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+        event.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [editingPageNumber, renameModalFormat, isShareModalOpen, handleUndo, handleRedo]);
+
   const handleChangeMode = (nextMode: DocumentMode) => {
     if (nextMode === documentMode) return;
     setDocumentMode(nextMode);
@@ -390,6 +599,7 @@ export default function App() {
     setActiveNormalPageIdx(0);
     setHighlightedPage(null);
     setInspectedPageNumber(null);
+    setEditingPageNumber(null);
   };
 
   const handleChangeLayout = (nextLayout: PagesPerSheet) => {
@@ -398,6 +608,7 @@ export default function App() {
     setActiveSheetIdx(0);
     setHighlightedPage(null);
     setInspectedPageNumber(null);
+    setEditingPageNumber(null);
   };
 
   const handleChangeColumns = (nextColumns: PageColumns) => {
@@ -406,6 +617,7 @@ export default function App() {
     setActiveSheetIdx(0);
     setHighlightedPage(null);
     setInspectedPageNumber(null);
+    setEditingPageNumber(null);
   };
 
   const handleNavigateInspectedPage = useCallback(
@@ -425,6 +637,67 @@ export default function App() {
     setInspectedPageNumber(slot.pageNumber);
   }, []);
 
+  const handleEditSlot = useCallback((slot: ImposedSlot) => {
+    if (slot.page.isUnusedGridSlot) return;
+    setInspectedPageNumber(null);
+    setEditingPageNumber(slot.pageNumber);
+  }, []);
+
+  const handleEditNormalPage = useCallback((page: LogicalPage) => {
+    setEditingPageNumber(page.pageNumber);
+  }, []);
+
+  const editingTarget = useMemo(() => {
+    if (editingPageNumber === null) return null;
+    if (isNormalMode) {
+      const targetPage = plan.contentPages.find((p) => p.pageNumber === editingPageNumber);
+      if (!targetPage) return null;
+      return {
+        pageNumber: targetPage.pageNumber,
+        subtitle: `A4 Portrait · ${targetPage.pageNumber} / ${plan.contentPages.length}`,
+        initialCanonicalText: serializePageToCanonical(targetPage),
+      };
+    }
+    const slot = slotByPageNumber.get(editingPageNumber);
+    if (!slot || slot.page.isUnusedGridSlot) return null;
+    const sheetNum = (sheetIdxByPageNumber.get(editingPageNumber) ?? 0) + 1;
+    const sideLabel = slot.side === 'front' ? 'Front Side' : 'Back Side';
+    return {
+      pageNumber: slot.pageNumber,
+      subtitle: `${sideLabel} · ${slot.position} · Sheet ${sheetNum}`,
+      initialCanonicalText: serializePageToCanonical(slot.page),
+    };
+  }, [editingPageNumber, isNormalMode, plan.contentPages, slotByPageNumber, sheetIdxByPageNumber]);
+
+  const handleSavePageEdit = useCallback(
+    (
+      editedCanonical: string,
+      nextPageImages: Record<string, DocumentImage>,
+      nextPageBoxes: Record<string, RichBoxData>
+    ) => {
+      if (editingPageNumber === null) return;
+      const mergedText = replaceLogicalPageInDocument(plan, editingPageNumber, editedCanonical);
+      const current = historyRef.current;
+      const mergedImages = { ...current.present.images, ...nextPageImages };
+      const mergedBoxes = { ...current.present.boxes, ...nextPageBoxes };
+      const nextHistory: EditorHistoryState = {
+        past: [...current.past.slice(-(MAX_HISTORY_ENTRIES - 1)), current.present],
+        present: { text: mergedText, images: mergedImages, boxes: mergedBoxes },
+        future: [],
+      };
+      historyRef.current = nextHistory;
+      lastTypingCommitRef.current = 0;
+      setHistory(nextHistory);
+      editorRef.current?.replaceContent(mergedText, mergedImages, mergedBoxes);
+      setEditingPageNumber(null);
+      setFeedback({
+        kind: 'success',
+        message: `Updated Page ${editingPageNumber}. Previews, PDF, and Word exports are synchronized.`,
+      });
+    },
+    [editingPageNumber, plan]
+  );
+
   const handleSaveSequence = useCallback(
     (nextSequence: number[]) => {
       const check = validateSequenceTemplate(nextSequence);
@@ -441,6 +714,7 @@ export default function App() {
       }));
       setHighlightedPage(null);
       setInspectedPageNumber(null);
+      setEditingPageNumber(null);
       setActiveSheetIdx(0);
       setFeedback({
         kind: 'success',
@@ -451,12 +725,28 @@ export default function App() {
   );
 
   const handleClearText = () => {
-    setText('');
-    editorRef.current?.replaceContent('');
+    const current = historyRef.current;
+    if (
+      !current.present.text &&
+      Object.keys(current.present.images).length === 0 &&
+      Object.keys(current.present.boxes).length === 0
+    ) {
+      return;
+    }
+    const nextHistory: EditorHistoryState = {
+      past: [...current.past.slice(-(MAX_HISTORY_ENTRIES - 1)), current.present],
+      present: { text: '', images: {}, boxes: {} },
+      future: [],
+    };
+    historyRef.current = nextHistory;
+    lastTypingCommitRef.current = 0;
+    setHistory(nextHistory);
+    editorRef.current?.replaceContent('', {}, {});
     setActiveSheetIdx(0);
     setActiveNormalPageIdx(0);
     setHighlightedPage(null);
     setInspectedPageNumber(null);
+    setEditingPageNumber(null);
     setSelectionState({
       bold: false,
       italic: false,
@@ -574,7 +864,37 @@ export default function App() {
                 </h2>
 
                 <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:gap-2.5">
-                  {/* Live Formatting Toolbar: Bold, Italic, Underline, Font Size - / + */}
+                  {/* Undo / Redo */}
+                  <div
+                    className="pf-control inline-flex items-center gap-0.5 rounded-lg border p-0.5"
+                    role="group"
+                    aria-label="History controls"
+                  >
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleUndo}
+                      disabled={!canUndo}
+                      aria-label="Undo"
+                      title="Undo (Ctrl+Z)"
+                      className="pf-text-secondary flex h-9 w-9 touch-manipulation items-center justify-center rounded-md transition-colors hover:bg-[var(--pf-chip-hover)] hover:text-[var(--pf-text)] disabled:cursor-not-allowed disabled:opacity-35 sm:h-8 sm:w-8"
+                    >
+                      <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleRedo}
+                      disabled={!canRedo}
+                      aria-label="Redo"
+                      title="Redo (Ctrl+Y)"
+                      className="pf-text-secondary flex h-9 w-9 touch-manipulation items-center justify-center rounded-md transition-colors hover:bg-[var(--pf-chip-hover)] hover:text-[var(--pf-text)] disabled:cursor-not-allowed disabled:opacity-35 sm:h-8 sm:w-8"
+                    >
+                      <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  {/* Live Formatting Toolbar: Bold, Italic, Underline, Font Size - / +, Alignment */}
                   <div
                     className="pf-control inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-lg border p-0.5"
                     role="toolbar"
@@ -669,13 +989,66 @@ export default function App() {
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
+
+                    <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--pf-border-strong)] sm:mx-1" />
+
+                    {(['left', 'center', 'right', 'justify'] as TextAlign[]).map((alignOpt) => {
+                      const Icon =
+                        alignOpt === 'left'
+                          ? AlignLeft
+                          : alignOpt === 'center'
+                            ? AlignCenter
+                            : alignOpt === 'right'
+                              ? AlignRight
+                              : AlignJustify;
+                      const isActive = selectionState.align === alignOpt;
+                      return (
+                        <button
+                          key={alignOpt}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => editorRef.current?.applyAlignment(alignOpt)}
+                          aria-label={`Align ${alignOpt}`}
+                          aria-pressed={isActive}
+                          title={`Align ${alignOpt}`}
+                          className={`flex h-9 w-9 touch-manipulation items-center justify-center rounded-md transition-colors sm:h-8 sm:w-8 ${
+                            isActive
+                              ? 'bg-[#FF6D29] text-[#161316]'
+                              : 'pf-text-secondary hover:bg-[var(--pf-chip-hover)] hover:text-[var(--pf-text)]'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => editorRef.current?.triggerImagePicker()}
+                      title="Insert image (PNG, JPG, JPEG, WEBP)"
+                      className="pf-chip inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium hover:border-[#FF6D29]/60 sm:min-h-[36px] sm:px-3"
+                    >
+                      <ImagePlus className="pf-accent-text h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Image</span>
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => editorRef.current?.selectAll()}
+                      disabled={text.length === 0 && Object.keys(images).length === 0}
+                      title="Select all content"
+                      className="pf-chip inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-35 sm:min-h-[36px]"
+                    >
+                      <TextSelect className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">Select All</span>
+                    </button>
                     <button
                       type="button"
                       onClick={handleClearText}
-                      disabled={text.length === 0}
+                      disabled={text.length === 0 && Object.keys(images).length === 0}
                       className="pf-chip inline-flex min-h-[38px] touch-manipulation items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-35 sm:min-h-[36px]"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -689,9 +1062,17 @@ export default function App() {
               <RichTextEditor
                 ref={editorRef}
                 initialCanonicalText=""
+                images={images}
+                boxes={boxes}
                 baseFontSizePt={fontSizePt}
-                onCanonicalChange={setText}
+                onCanonicalChange={handleCanonicalChange}
+                onImagesChange={handleImagesChange}
+                onBoxesChange={handleBoxesChange}
+                onRichImport={handleRichImport}
                 onFormatStateChange={setSelectionState}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onError={(message) => setFeedback({ kind: 'error', message })}
               />
 
               {/* Micro Layout Independent Options Strip */}
@@ -942,6 +1323,7 @@ export default function App() {
                   page={currentNormalPage}
                   geometry={plan.geometry}
                   totalPages={normalPageCount}
+                  onEditPage={handleEditNormalPage}
                 />
               ) : (
                 <div className="panel-surface flex flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
@@ -963,6 +1345,7 @@ export default function App() {
                   highlightedPage={highlightedPage}
                   onHoverPage={setHighlightedPage}
                   onSelectSlot={handleSelectSlot}
+                  onEditPage={handleEditSlot}
                 />
                 <A4SheetPreview
                   label="Back Side"
@@ -973,6 +1356,7 @@ export default function App() {
                   highlightedPage={highlightedPage}
                   onHoverPage={setHighlightedPage}
                   onSelectSlot={handleSelectSlot}
+                  onEditPage={handleEditSlot}
                 />
               </div>
             ) : (
@@ -1079,6 +1463,19 @@ export default function App() {
           totalPages={plan.validation.totalPaddedPages}
           onClose={() => setInspectedPageNumber(null)}
           onNavigatePage={handleNavigateInspectedPage}
+          onEditPage={handleEditSlot}
+        />
+
+        <PageEditorModal
+          isOpen={editingTarget !== null}
+          pageNumber={editingTarget?.pageNumber ?? 1}
+          subtitle={editingTarget?.subtitle ?? ''}
+          initialCanonicalText={editingTarget?.initialCanonicalText ?? ''}
+          initialImages={images}
+          initialBoxes={boxes}
+          baseFontSizePt={fontSizePt}
+          onClose={() => setEditingPageNumber(null)}
+          onSave={handleSavePageEdit}
         />
 
         <RenameDownloadModal

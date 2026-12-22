@@ -1,131 +1,214 @@
+import {
+  FONT_REGISTRY,
+  getFontFamilyForCodePoint,
+  getPreferredCjkFamily,
+  normalizeUnicodeText,
+} from './unicodeFonts';
+
 /**
- * Adobe Standard Helvetica & Helvetica-Bold AFM glyph widths (per 1000 em units)
- * for accurate, synchronous browser-side wrapping that matches pdf-lib's StandardFonts.
+ * Noto Sans / Latin glyph widths (per 1000 em units) for deterministic
+ * synchronous line wrapping that matches embedded Noto Sans & PDF output.
  */
-
-const HELVETICA_WIDTHS: Record<string, number> = {
-  ' ': 278, '!': 278, '"': 355, '#': 556, '$': 556, '%': 889, '&': 667, "'": 191,
-  '(': 333, ')': 333, '*': 389, '+': 584, ',': 278, '-': 333, '.': 278, '/': 278,
-  '0': 556, '1': 556, '2': 556, '3': 556, '4': 556, '5': 556, '6': 556, '7': 556,
-  '8': 556, '9': 556, ':': 278, ';': 278, '<': 584, '=': 584, '>': 584, '?': 556,
-  '@': 1015,
-  'A': 667, 'B': 667, 'C': 722, 'D': 722, 'E': 667, 'F': 611, 'G': 778, 'H': 722,
-  'I': 278, 'J': 500, 'K': 667, 'L': 556, 'M': 833, 'N': 722, 'O': 778, 'P': 667,
-  'Q': 778, 'R': 722, 'S': 667, 'T': 611, 'U': 722, 'V': 667, 'W': 944, 'X': 667,
-  'Y': 667, 'Z': 611,
-  '[': 278, '\\': 278, ']': 278, '^': 469, '_': 556, '`': 333,
-  'a': 556, 'b': 556, 'c': 500, 'd': 556, 'e': 556, 'f': 278, 'g': 556, 'h': 556,
-  'i': 222, 'j': 222, 'k': 500, 'l': 222, 'm': 833, 'n': 556, 'o': 556, 'p': 556,
-  'q': 556, 'r': 333, 's': 500, 't': 278, 'u': 556, 'v': 500, 'w': 722, 'x': 500,
-  'y': 500, 'z': 500,
-  '{': 334, '|': 260, '}': 334, '~': 584,
+const LATIN_WIDTHS: Record<string, number> = {
+  ' ': 260, '!': 269, '"': 386, '#': 643, '$': 572, '%': 833, '&': 722, "'": 225,
+  '(': 301, ')': 301, '*': 488, '+': 572, ',': 269, '-': 322, '.': 269, '/': 368,
+  '0': 572, '1': 572, '2': 572, '3': 572, '4': 572, '5': 572, '6': 572, '7': 572,
+  '8': 572, '9': 572, ':': 269, ';': 269, '<': 572, '=': 572, '>': 572, '?': 450,
+  '@': 932,
+  'A': 640, 'B': 646, 'C': 629, 'D': 726, 'E': 560, 'F': 524, 'G': 727, 'H': 737,
+  'I': 339, 'J': 306, 'K': 620, 'L': 518, 'M': 904, 'N': 755, 'O': 778, 'P': 605,
+  'Q': 778, 'R': 622, 'S': 547, 'T': 557, 'U': 729, 'V': 611, 'W': 924, 'X': 594,
+  'Y': 555, 'Z': 573,
+  '[': 332, '\\': 368, ']': 332, '^': 572, '_': 435, '`': 360,
+  'a': 561, 'b': 615, 'c': 480, 'd': 615, 'e': 564, 'f': 343, 'g': 612, 'h': 618,
+  'i': 258, 'j': 258, 'k': 544, 'l': 258, 'm': 930, 'n': 618, 'o': 605, 'p': 615,
+  'q': 615, 'r': 413, 's': 478, 't': 360, 'u': 618, 'v': 507, 'w': 781, 'x': 524,
+  'y': 508, 'z': 480,
+  '{': 360, '|': 549, '}': 360, '~': 572,
 };
 
-const HELVETICA_BOLD_WIDTHS: Record<string, number> = {
-  ' ': 278, '!': 333, '"': 474, '#': 556, '$': 556, '%': 889, '&': 722, "'": 238,
-  '(': 333, ')': 333, '*': 389, '+': 584, ',': 278, '-': 333, '.': 278, '/': 278,
-  '0': 556, '1': 556, '2': 556, '3': 556, '4': 556, '5': 556, '6': 556, '7': 556,
-  '8': 556, '9': 556, ':': 333, ';': 333, '<': 584, '=': 584, '>': 584, '?': 611,
-  '@': 975,
-  'A': 722, 'B': 722, 'C': 722, 'D': 722, 'E': 667, 'F': 611, 'G': 778, 'H': 722,
-  'I': 278, 'J': 556, 'K': 722, 'L': 611, 'M': 833, 'N': 722, 'O': 778, 'P': 667,
-  'Q': 778, 'R': 722, 'S': 667, 'T': 611, 'U': 722, 'V': 667, 'W': 944, 'X': 667,
-  'Y': 667, 'Z': 611,
-  '[': 333, '\\': 278, ']': 333, '^': 584, '_': 556, '`': 333,
-  'a': 556, 'b': 611, 'c': 556, 'd': 611, 'e': 556, 'f': 333, 'g': 611, 'h': 611,
-  'i': 278, 'j': 278, 'k': 556, 'l': 278, 'm': 889, 'n': 611, 'o': 611, 'p': 611,
-  'q': 611, 'r': 389, 's': 556, 't': 333, 'u': 611, 'v': 556, 'w': 778, 'x': 556,
-  'y': 556, 'z': 500,
-  '{': 389, '|': 280, '}': 389, '~': 584,
-};
-
-const SMART_CHAR_REPLACEMENTS: Record<string, string> = {
-  '\u2018': "'",
-  '\u2019': "'",
-  '\u201A': "'",
-  '\u201C': '"',
-  '\u201D': '"',
-  '\u201E': '"',
-  '\u2013': '-',
-  '\u2014': ' -- ',
-  '\u2015': ' -- ',
-  '\u2026': '...',
-  '\u2022': '*',
-  '\u25E6': '-',
-  '\u00A0': ' ',
-  '\u200B': '',
-  '\u200C': '',
-  '\u200D': '',
-  '\uFEFF': '',
-  '\t': '  ',
-  '\u00D7': 'x',
-  '\u2192': '->',
-  '\u2190': '<-',
-  '\u2212': '-',
+const LATIN_BOLD_WIDTHS: Record<string, number> = {
+  ' ': 260, '!': 299, '"': 464, '#': 643, '$': 572, '%': 860, '&': 765, "'": 272,
+  '(': 338, ')': 338, '*': 520, '+': 572, ',': 290, '-': 322, '.': 290, '/': 392,
+  '0': 572, '1': 572, '2': 572, '3': 572, '4': 572, '5': 572, '6': 572, '7': 572,
+  '8': 572, '9': 572, ':': 290, ';': 290, '<': 572, '=': 572, '>': 572, '?': 480,
+  '@': 950,
+  'A': 688, 'B': 670, 'C': 641, 'D': 740, 'E': 575, 'F': 541, 'G': 735, 'H': 761,
+  'I': 379, 'J': 329, 'K': 667, 'L': 549, 'M': 936, 'N': 779, 'O': 788, 'P': 635,
+  'Q': 788, 'R': 659, 'S': 557, 'T': 584, 'U': 745, 'V': 655, 'W': 962, 'X': 648,
+  'Y': 602, 'Z': 596,
+  '[': 356, '\\': 392, ']': 356, '^': 572, '_': 450, '`': 380,
+  'a': 596, 'b': 637, 'c': 507, 'd': 637, 'e': 585, 'f': 386, 'g': 629, 'h': 648,
+  'i': 295, 'j': 295, 'k': 597, 'l': 295, 'm': 964, 'n': 648, 'o': 627, 'p': 637,
+  'q': 637, 'r': 449, 's': 506, 't': 403, 'u': 648, 'v': 556, 'w': 836, 'x': 575,
+  'y': 555, 'z': 511,
+  '{': 390, '|': 560, '}': 390, '~': 572,
 };
 
 /**
- * Checks if a single character code is encodable in WinAnsi (CP1252) used by pdf-lib standard fonts.
+ * Checks if a Unicode code point is a zero-width combining mark, vowel sign,
+ * virama/halant, harakat, ZWJ, or ZWNJ (should NOT add standalone advance width).
  */
-function isWinAnsiSafe(code: number): boolean {
-  if (code === 0x0a || code === 0x0d) return true;
-  if (code >= 0x20 && code <= 0x7e) return true;
-  if (code >= 0xa0 && code <= 0xff) return true;
+function isZeroWidthMark(cp: number): boolean {
+  if (cp === 0x200b || cp === 0x200c || cp === 0x200d || cp === 0xfeff) return true;
+  if (cp >= 0x0300 && cp <= 0x036f) return true; // Combining diacritical marks
+  if (cp >= 0x0591 && cp <= 0x05bd) return true; // Hebrew niqqud
+  if (cp >= 0x0610 && cp <= 0x061a) return true; // Arabic marks
+  if (cp >= 0x064b && cp <= 0x065f) return true; // Arabic harakat / Urdu marks
+  if (cp === 0x0670) return true;
+  // Telugu combining vowel signs / virama / chandrabindu / anusvara (partial zero-width)
+  if (cp === 0x0c00 || cp === 0x0c04 || cp === 0x0c3e || cp === 0x0c3f || cp === 0x0c40) return true;
+  if (cp >= 0x0c46 && cp <= 0x0c56) return true;
+  // Devanagari combining vowel signs / halant / nukta / anusvara
+  if (cp === 0x0901 || cp === 0x0902 || cp === 0x093c || cp === 0x094d) return true;
+  if (cp >= 0x0941 && cp <= 0x0948) return true;
+  // Kannada / Tamil / Malayalam / Bengali / Gujarati / Gurmukhi halants & top/bottom marks
+  if (cp === 0x09bc || cp === 0x09cd || cp === 0x0a3c || cp === 0x0a4d || cp === 0x0abc || cp === 0x0acd) return true;
+  if (cp === 0x0b3c || cp === 0x0b4d || cp === 0x0bcd || cp === 0x0c4d || cp === 0x0ccd || cp === 0x0d4d) return true;
+  if (cp === 0x0dca) return true; // Sinhala al-lakuna
+  // Thai / Lao above/below marks
+  if (cp === 0x0e31 || (cp >= 0x0e34 && cp <= 0x0e3a) || (cp >= 0x0e47 && cp <= 0x0e4e)) return true;
+  if (cp === 0x0eb1 || (cp >= 0x0eb4 && cp <= 0x0ebc) || (cp >= 0x0ec8 && cp <= 0x0ecd)) return true;
+  // Combining marks for symbols & variation selectors
+  if (cp >= 0x20d0 && cp <= 0x20ff) return true;
+  if (cp >= 0xfe00 && cp <= 0xfe0f) return true;
   return false;
 }
 
 /**
- * Normalizes pasted text for reliable WinAnsi PDF rendering while preserving every readable character.
+ * Non-destructive Unicode normalizer replacing the legacy WinAnsi stripper.
+ * Preserves ALL world languages, RTL text, Indic guninthalu/ottulu, ZWJ/ZWNJ,
+ * mathematical symbols, fractions, Greek letters, super/subscripts, and currency signs.
  */
 export function sanitizeForPdf(input: string): { text: string; replacedCount: number } {
-  let replacedCount = 0;
-  let result = '';
+  return {
+    text: normalizeUnicodeText(input),
+    replacedCount: 0,
+  };
+}
 
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i];
-    if (ch in SMART_CHAR_REPLACEMENTS) {
-      result += SMART_CHAR_REPLACEMENTS[ch];
-      continue;
-    }
-    const code = ch.charCodeAt(0);
-    if (isWinAnsiSafe(code)) {
-      result += ch;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < input.length) {
-      // Surrogate pair (e.g. emoji) — skip pair cleanly
-      i += 1;
-      replacedCount += 1;
-    } else {
-      replacedCount += 1;
-    }
+let cachedCanvasCtx: CanvasRenderingContext2D | null | undefined;
+function getMeasureCanvasContext(): CanvasRenderingContext2D | null {
+  if (cachedCanvasCtx !== undefined) return cachedCanvasCtx;
+  if (typeof document === 'undefined') {
+    cachedCanvasCtx = null;
+    return null;
   }
-
-  return { text: result, replacedCount };
+  try {
+    const canvas = document.createElement('canvas');
+    cachedCanvasCtx = canvas.getContext('2d');
+  } catch {
+    cachedCanvasCtx = null;
+  }
+  return cachedCanvasCtx;
 }
 
 /**
- * Deterministic text width in PDF points matching Helvetica / Helvetica-Bold AFM metrics.
- * Includes a tiny 1.02 safety margin so rendered text never touches the cell right edge.
+ * Fallback deterministic width estimate per code point covering ALL Unicode scripts.
  */
-export function measureTextWidthPt(text: string, fontSizePt: number, isBold = false): number {
-  const table = isBold ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
-  const fallback = isBold ? 580 : 556;
-  let totalUnits = 0;
+function estimateUnicodeWidthPt(text: string, fontSizePt: number, isBold: boolean): number {
+  const table = isBold ? LATIN_BOLD_WIDTHS : LATIN_WIDTHS;
+  const cjkPref = getPreferredCjkFamily(text);
+  let totalEm = 0;
 
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch in table) {
-      totalUnits += table[ch];
+    const cp = text.codePointAt(i) ?? 0;
+    const ch = String.fromCodePoint(cp);
+    if (cp > 0xffff) i++;
+
+    if (isZeroWidthMark(cp)) {
+      continue;
+    }
+
+    if (cp < 0x80 && ch in table) {
+      totalEm += table[ch] / 1000;
+      continue;
+    }
+
+    // Subscript / superscript glyphs are slightly narrower
+    if ((cp >= 0x2070 && cp <= 0x209f) || cp === 0x00b2 || cp === 0x00b3 || cp === 0x00b9) {
+      totalEm += 0.42;
+      continue;
+    }
+
+    // Common typographic symbols
+    if (cp === 0x2014 || cp === 0x2015) {
+      totalEm += 1.0; // em-dash
+      continue;
+    }
+    if (cp === 0x2013 || cp === 0x2212) {
+      totalEm += 0.56; // en-dash / minus
+      continue;
+    }
+    if (cp === 0x2026) {
+      totalEm += 0.82; // ellipsis
+      continue;
+    }
+    if (cp >= 0x2018 && cp <= 0x201f) {
+      totalEm += 0.36; // smart quotes
+      continue;
+    }
+
+    // Currency symbols
+    if (cp === 0x20b9 || cp === 0x20ac || cp === 0x00a3 || cp === 0x00a5 || cp === 0x20a9 || cp === 0x20bf) {
+      totalEm += 0.62;
+      continue;
+    }
+
+    // Script-calibrated fallback advance
+    const fam = getFontFamilyForCodePoint(cp, cjkPref);
+    if (fam === 'latin') {
+      // Extended Latin, Cyrillic, Greek
+      totalEm += isBold ? 0.62 : 0.58;
     } else {
-      const code = ch.charCodeAt(0);
-      if (code >= 0xc0 && code <= 0xdf) {
-        totalUnits += isBold ? 700 : 667;
-      } else if (code >= 0xe0 && code <= 0xff) {
-        totalUnits += isBold ? 560 : 530;
-      } else {
-        totalUnits += fallback;
-      }
+      totalEm += FONT_REGISTRY[fam].approxAdvanceEm * (isBold ? 1.04 : 1.0);
     }
   }
 
-  return (totalUnits / 1000) * fontSizePt * 1.005;
+  return totalEm * fontSizePt;
+}
+
+/**
+ * Measures text width in PDF points across ALL Unicode scripts & math symbols.
+ * Uses a real Noto-aware heuristic plus a slight safety margin (1.03–1.05) so shaped
+ * Indic/Arabic/CJK/Math text NEVER clips or overflows the right cell edge in PDF or Preview.
+ */
+export function measureTextWidthPt(text: string, fontSizePt: number, isBold = false): number {
+  if (!text) return 0;
+
+  // Check if pure ASCII for ultra-fast, exact Noto Sans metrics
+  let isAscii = true;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) >= 0x80) {
+      isAscii = false;
+      break;
+    }
+  }
+
+  if (isAscii) {
+    const table = isBold ? LATIN_BOLD_WIDTHS : LATIN_WIDTHS;
+    let totalUnits = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      totalUnits += ch in table ? table[ch] : 560;
+    }
+    return (totalUnits / 1000) * fontSizePt * 1.02;
+  }
+
+  // For multilingual/complex scripts, use the conservative script-aware estimator,
+  // taking the max against Canvas measureText (if available) to prevent PDF/preview clipping.
+  const estimated = estimateUnicodeWidthPt(text, fontSizePt, isBold);
+  const ctx = getMeasureCanvasContext();
+  if (ctx) {
+    try {
+      const weight = isBold ? '700' : '400';
+      ctx.font = `${weight} ${fontSizePt}px "Noto Sans", "Noto Sans Math", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Arabic", "Noto Sans SC", "Noto Sans JP", "Noto Sans KR", sans-serif`;
+      const measured = ctx.measureText(text).width;
+      return Math.max(measured, estimated * 0.96) * 1.04;
+    } catch {
+      // Fallback to estimator
+    }
+  }
+
+  return estimated * 1.05;
 }

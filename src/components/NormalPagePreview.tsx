@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut } from 'lucide-react';
+import { Pencil, ZoomIn, ZoomOut } from 'lucide-react';
+import { RichPageLines } from './RichPageLines';
 import type { LogicalPage, PageGeometry } from '../lib/types';
 
 interface NormalPagePreviewProps {
   page: LogicalPage;
   geometry: PageGeometry;
   totalPages: number;
+  onEditPage?: (page: LogicalPage) => void;
 }
 
 const ZOOM_STEPS = [1, 1.35, 1.75] as const;
@@ -14,7 +16,12 @@ const ZOOM_STEPS = [1, 1.35, 1.75] as const;
  * Pixel-accurate proportional A4 preview for Normal Document Mode
  * (1 logical page per A4 sheet, standard margins, responsive resize + safe zoom).
  */
-export function NormalPagePreview({ page, geometry, totalPages }: NormalPagePreviewProps) {
+export function NormalPagePreview({
+  page,
+  geometry,
+  totalPages,
+  onEditPage,
+}: NormalPagePreviewProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number>(0.9);
   const [zoomIdx, setZoomIdx] = useState<number>(0);
@@ -57,8 +64,19 @@ export function NormalPagePreview({ page, geometry, totalPages }: NormalPagePrev
           </span>
         </div>
 
-        {/* Compact mobile-friendly zoom control */}
-        <div className="pf-control inline-flex items-center gap-0.5 rounded-lg border p-0.5">
+        <div className="flex items-center gap-2">
+          {onEditPage && (
+            <button
+              type="button"
+              onClick={() => onEditPage(page)}
+              className="pf-chip inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium hover:border-[#FF6D29]/60"
+            >
+              <Pencil className="pf-accent-text h-3.5 w-3.5" aria-hidden="true" />
+              Edit
+            </button>
+          )}
+          {/* Compact mobile-friendly zoom control */}
+          <div className="pf-control inline-flex items-center gap-0.5 rounded-lg border p-0.5">
           <button
             type="button"
             onClick={() => setZoomIdx((i) => Math.max(0, i - 1))}
@@ -86,6 +104,7 @@ export function NormalPagePreview({ page, geometry, totalPages }: NormalPagePrev
             <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
+        </div>
       </div>
 
       {/* Scrollable zoom frame prevents page-level horizontal overflow on mobile */}
@@ -96,63 +115,14 @@ export function NormalPagePreview({ page, geometry, totalPages }: NormalPagePrev
           style={{ width: `${Math.round(zoom * 100)}%`, minWidth: '100%' }}
         >
           <div className="relative h-full w-full">
-            {page.lines.map((line, idx) => {
-              const leftPx = line.xFromLeftPt * scale;
-              const topPx = padTop + line.yFromTopPt * scale;
-              const colWidthPx = line.columnWidthPt * scale;
-              const fontSizePx = line.fontSizePt * scale;
-              const lineHeightPx = line.lineHeightPt * scale;
-
-              if (line.kind === 'divider') {
-                return (
-                  <span
-                    key={idx}
-                    className="a4-cell-text absolute text-center text-[#756C67]"
-                    style={{
-                      left: `${leftPx}px`,
-                      width: `${colWidthPx}px`,
-                      top: `${topPx}px`,
-                      fontSize: `${fontSizePx}px`,
-                      lineHeight: `${lineHeightPx}px`,
-                    }}
-                  >
-                    {line.text}
-                  </span>
-                );
-              }
-
-              return (
-                <span
-                  key={idx}
-                  className="a4-cell-text absolute whitespace-pre text-[#1F1A17]"
-                  style={{
-                    left: `${leftPx}px`,
-                    top: `${topPx}px`,
-                    fontSize: `${fontSizePx}px`,
-                    lineHeight: `${lineHeightPx}px`,
-                  }}
-                >
-                  {line.runs.map((span, sIdx) => {
-                    const spanSizePt =
-                      span.fontSizePt ?? line.baseFontSizePt ?? line.fontSizePt;
-                    return (
-                      <span
-                        key={sIdx}
-                        style={{
-                          fontSize: `${spanSizePt * scale}px`,
-                          lineHeight: 1,
-                        }}
-                        className={`${span.bold ? 'font-bold text-[#14100E]' : 'font-normal'} ${
-                          span.italic ? 'italic' : ''
-                        } ${span.underline ? 'underline decoration-[0.9px] underline-offset-[1.5px]' : ''}`}
-                      >
-                        {span.text}
-                      </span>
-                    );
-                  })}
-                </span>
-              );
-            })}
+            <RichPageLines
+              lines={page.lines}
+              scale={scale}
+              padTopPx={padTop}
+              pointerEventsAutoText={false}
+              underlineThicknessPx={0.9}
+              underlineOffsetPx={1.5}
+            />
 
             <span
               className="absolute bg-[#D7D0CB]"

@@ -1,6 +1,14 @@
-import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
-import type { DocumentPlan, ImposedSlot, LogicalPage, PageGeometry } from './types';
-import { measureTextWidthPt } from './textMeasure';
+import { PDFDocument, rgb, type PDFImage } from 'pdf-lib';
+import type {
+  DocumentImage,
+  DocumentPlan,
+  ImposedSlot,
+  LogicalPage,
+  PageGeometry,
+  RenderedBoxRect,
+} from './types';
+import { getExportableImageBytes } from './imageUtils';
+import { hexToPdfRgb, UnicodePdfRenderer, type FontByteLoader } from './unicodePdfEngine';
 
 function getCellOrigin(slot: ImposedSlot, geometry: PageGeometry): { x: number; y: number } {
   const { cellWidthPt, cellHeightPt, rows } = geometry;
@@ -50,13 +58,31 @@ export function triggerBrowserDownload(blob: Blob, filename: string): void {
 }
 
 /**
- * Generates a print-ready A4 PDF in either:
- * - Normal Document Mode: 1 full-size A4 page per logical page, standard margins, no cut lines.
- * - Xerox Sequence Mode: 4-up (2×2) or 6-up (2×3) duplex imposition with dashed cut guides.
- *
- * Preserves bold, italic, and underline formatting identically with zero watermarks.
+ * Collects all visible text inside the DocumentPlan so only required Noto fonts are loaded.
  */
-export async function generatePrintPdf(plan: DocumentPlan): Promise<Uint8Array> {
+function collectPlanText(plan: DocumentPlan): string {
+  const chunks: string[] = ['0123456789* '];
+  for (const page of plan.contentPages) {
+    for (const line of page.lines) {
+      chunks.push(line.text);
+    }
+  }
+  return chunks.join('\n');
+}
+
+/**
+ * Generates a print-ready A4 PDF with real HarfBuzz OpenType shaping, Unicode BiDi (RTL),
+ * embedded Noto fonts, and searchable/selectable Unicode text (/ActualText) across
+ * ALL languages, international numbers, mathematical expressions, and special characters.
+ *
+ * Supports:
+ * - Normal Document Mode: 1 full-size A4 page per logical page, standard margins, no cut lines.
+ * - Micro Layout Mode: 4-up (2×2) or 6-up (2×3) duplex imposition with dashed cut guides.
+ */
+export async function generatePrintPdf(
+  plan: DocumentPlan,
+  options?: { fontLoader?: FontByteLoader }
+): Promise<Uint8Array> {
   const isNormal = plan.mode === 'normal';
   if (
     !plan.validation.allChecksPassed ||
@@ -73,20 +99,35 @@ export async function generatePrintPdf(plan: DocumentPlan): Promise<Uint8Array> 
       : `Micro Layout (${plan.pagesPerSheet} pages per A4 sheet, ${plan.pageColumns === 2 ? 'two columns' : 'one column'}, duplex)`
   );
   pdfDoc.setCreator('CJ PRINTFLOW');
-  pdfDoc.setProducer('CJ PRINTFLOW (pdf-lib)');
+  pdfDoc.setProducer('CJ PRINTFLOW (pdf-lib + HarfBuzz)');
   pdfDoc.setCreationDate(new Date());
 
-  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
-  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const fontItalic = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
-  const fontBoldItalic = await pdfDoc.embedFont(StandardFonts.HelveticaBoldOblique);
+  const renderer = new UnicodePdfRenderer(pdfDoc, options?.fontLoader);
+  await renderer.preloadForText(collectPlanText(plan));
 
-  const pickFont = (bold: boolean, italic: boolean) => {
-    if (bold && italic) return fontBoldItalic;
-    if (bold) return fontBold;
-    if (italic) return fontItalic;
-    return fontRegular;
-  };
+  // Pre-embed every unique image used across the plan (converts WEBP -> PNG automatically)
+  const embeddedImages = new Map<string, PDFImage>();
+  const uniqueImages = new Map<string, DocumentImage>();
+  const allLogicalPages = isNormal
+    ? plan.contentPages
+    : plan.sheets.flatMap((s) => [...s.front, ...s.back].map((sl) => sl.page));
+  for (const pg of allLogicalPages) {
+    for (const ln of pg.lines) {
+      if (ln.kind === 'image' && ln.image && !uniqueImages.has(ln.image.id)) {
+        uniqueImages.set(ln.image.id, ln.image);
+      }
+    }
+  }
+  for (const [id, docImg] of uniqueImages.entries()) {
+    try {
+      const { bytes, format } = await getExportableImageBytes(docImg);
+      const pdfImg =
+        format === 'jpg' ? await pdfDoc.embedJpg(bytes) : await pdfDoc.embedPng(bytes);
+      embeddedImages.set(id, pdfImg);
+    } catch {
+      // Skip unreadable image gracefully without aborting the entire PDF
+    }
+  }
 
   const inkPrimary = rgb(0.11, 0.09, 0.08);
   const inkHeading = rgb(0.08, 0.06, 0.05);
@@ -158,6 +199,71 @@ export async function generatePrintPdf(plan: DocumentPlan): Promise<Uint8Array> 
     }
   };
 
+  const drawBoxRect = (
+    page: ReturnType<PDFDocument['addPage']>,
+    rect: RenderedBoxRect,
+    cellX: number,
+    cellY: number
+  ) => {
+    const x = cellX + rect.xPt;
+    const yTop = cellY + cellHeightPt - padTopPt - rect.yPt;
+    const yBottom = yTop - rect.heightPt;
+    const w = rect.widthPt;
+    const h = rect.heightPt;
+    const st = rect.style;
+
+    const bgColor = hexToPdfRgb(st.bgColor);
+    if (bgColor) {
+      page.drawRectangle({
+        x,
+        y: yBottom,
+        width: w,
+        height: h,
+        color: bgColor,
+      });
+    }
+
+    const defW = st.borderWidthPt ?? 0;
+    const defC = hexToPdfRgb(st.borderColor) ?? dividerColor;
+    const topW = st.borderTopWidthPt ?? defW;
+    const rightW = st.borderRightWidthPt ?? defW;
+    const bottomW = st.borderBottomWidthPt ?? defW;
+    const leftW = st.borderLeftWidthPt ?? defW;
+
+    if (topW > 0) {
+      page.drawLine({
+        start: { x, y: yTop - topW / 2 },
+        end: { x: x + w, y: yTop - topW / 2 },
+        thickness: topW,
+        color: hexToPdfRgb(st.borderTopColor) ?? defC,
+      });
+    }
+    if (bottomW > 0) {
+      page.drawLine({
+        start: { x, y: yBottom + bottomW / 2 },
+        end: { x: x + w, y: yBottom + bottomW / 2 },
+        thickness: bottomW,
+        color: hexToPdfRgb(st.borderBottomColor) ?? defC,
+      });
+    }
+    if (leftW > 0) {
+      page.drawLine({
+        start: { x: x + leftW / 2, y: yBottom },
+        end: { x: x + leftW / 2, y: yTop },
+        thickness: leftW,
+        color: hexToPdfRgb(st.borderLeftColor) ?? defC,
+      });
+    }
+    if (rightW > 0) {
+      page.drawLine({
+        start: { x: x + w - rightW / 2, y: yBottom },
+        end: { x: x + w - rightW / 2, y: yTop },
+        thickness: rightW,
+        color: hexToPdfRgb(st.borderRightColor) ?? defC,
+      });
+    }
+  };
+
   const drawLogicalPage = (
     page: ReturnType<PDFDocument['addPage']>,
     logicalPage: LogicalPage,
@@ -182,50 +288,64 @@ export async function generatePrintPdf(plan: DocumentPlan): Promise<Uint8Array> 
       }
     }
 
+    // Pass 1: Draw all box/table fills and per-side borders behind text and icons
     for (const line of logicalPage.lines) {
-      const baselineY =
-        cellY + cellHeightPt - padTopPt - line.yFromTopPt - line.fontSizePt * 0.82;
+      if (line.boxRect) {
+        drawBoxRect(page, line.boxRect, cellX, cellY);
+      }
+    }
 
-      if (line.kind === 'divider') {
-        const textWidth = measureTextWidthPt(line.text, line.fontSizePt, false);
-        const centeredX = cellX + line.xFromLeftPt + (line.columnWidthPt - textWidth) / 2;
-        page.drawText(line.text, {
-          x: centeredX,
-          y: baselineY,
-          size: line.fontSizePt,
-          font: fontRegular,
-          color: inkMuted,
-        });
+    // Pass 2: Draw images, dividers, and shaped Unicode text runs
+    for (const line of logicalPage.lines) {
+      if (line.kind === 'box' || line.kind === 'table') {
         continue;
       }
 
-      let cursorX = cellX + line.xFromLeftPt;
-      const baseLineSize = line.baseFontSizePt ?? line.fontSizePt;
-      for (const span of line.runs) {
-        if (!span.text) continue;
-        const spanSize = span.fontSizePt ?? baseLineSize;
-        const font = pickFont(span.bold, span.italic);
-        const spanColor = span.bold ? inkHeading : inkPrimary;
-        page.drawText(span.text, {
-          x: cursorX,
-          y: baselineY,
-          size: spanSize,
-          font,
-          color: spanColor,
-        });
-        const spanWidth = font.widthOfTextAtSize(span.text, spanSize);
-        if (span.underline) {
-          const underlineY = baselineY - Math.max(0.85, spanSize * 0.13);
-          const underlineThickness = Math.max(0.45, spanSize * 0.065);
-          page.drawLine({
-            start: { x: cursorX, y: underlineY },
-            end: { x: cursorX + spanWidth, y: underlineY },
-            thickness: underlineThickness,
-            color: spanColor,
+      if (line.kind === 'image' && line.image) {
+        const pdfImg = embeddedImages.get(line.image.id);
+        if (pdfImg) {
+          const imgW = line.imageWidthPt ?? line.columnWidthPt;
+          const imgH = line.imageHeightPt ?? line.lineHeightPt;
+          const imgOffsetX = line.imageXOffsetPt ?? 0;
+          const drawX = cellX + line.xFromLeftPt + imgOffsetX;
+          const drawY = cellY + cellHeightPt - padTopPt - line.yFromTopPt - imgH;
+          page.drawImage(pdfImg, {
+            x: drawX,
+            y: drawY,
+            width: imgW,
+            height: imgH,
           });
         }
-        cursorX += spanWidth;
+        continue;
       }
+
+      const baselineY =
+        cellY + cellHeightPt - padTopPt - line.yFromTopPt - line.fontSizePt * 0.86;
+
+      if (line.kind === 'divider') {
+        renderer.drawShapedLine(
+          page,
+          line,
+          cellX + line.xFromLeftPt,
+          baselineY,
+          line.columnWidthPt,
+          inkMuted,
+          inkMuted,
+          true
+        );
+        continue;
+      }
+
+      renderer.drawShapedLine(
+        page,
+        line,
+        cellX + line.xFromLeftPt,
+        baselineY,
+        line.columnWidthPt,
+        inkHeading,
+        inkPrimary,
+        false
+      );
     }
 
     // Subtle footer rule and centered page number only (no watermark)
@@ -236,15 +356,15 @@ export async function generatePrintPdf(plan: DocumentPlan): Promise<Uint8Array> 
       color: dividerColor,
     });
 
-    const pageNumText = String(logicalPage.pageNumber);
-    const numWidth = fontRegular.widthOfTextAtSize(pageNumText, footerFontSizePt);
-    page.drawText(pageNumText, {
-      x: cellX + (cellWidthPt - numWidth) / 2,
-      y: cellY + footerTextBottomPt,
-      size: footerFontSizePt,
-      font: fontRegular,
-      color: inkMuted,
-    });
+    renderer.drawFooterNumber(
+      page,
+      String(logicalPage.pageNumber),
+      cellX,
+      cellWidthPt,
+      cellY + footerTextBottomPt,
+      footerFontSizePt,
+      inkMuted
+    );
   };
 
   if (isNormal) {

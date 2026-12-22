@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut } from 'lucide-react';
+import { Pencil, ZoomIn, ZoomOut } from 'lucide-react';
+import { RichPageLines } from './RichPageLines';
 import type { ImposedSlot, PageColumns, PageGeometry } from '../lib/types';
 
 const ZOOM_STEPS = [1, 1.4, 1.8] as const;
@@ -13,6 +14,7 @@ interface A4SheetPreviewProps {
   highlightedPage: number | null;
   onHoverPage: (pageNumber: number | null) => void;
   onSelectSlot: (slot: ImposedSlot) => void;
+  onEditPage?: (slot: ImposedSlot) => void;
 }
 
 /**
@@ -28,6 +30,7 @@ export function A4SheetPreview({
   highlightedPage,
   onHoverPage,
   onSelectSlot,
+  onEditPage,
 }: A4SheetPreviewProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number>(0.68);
@@ -117,7 +120,7 @@ export function A4SheetPreview({
       <div className="printflow-scroll w-full overflow-x-auto pb-1.5">
         <div
           ref={sheetRef}
-          className="a4-sheet-shadow relative aspect-[210/297] overflow-hidden rounded-[6px] bg-[#FAF8F5] select-none"
+          className="a4-sheet-shadow relative aspect-[210/297] overflow-hidden rounded-[6px] bg-[#FAF8F5]"
           style={{ width: `${Math.round(zoom * 100)}%`, minWidth: '100%' }}
         >
         <div
@@ -137,16 +140,27 @@ export function A4SheetPreview({
               pageColumns === 2 && slot.page.lines.some((line) => line.columnIndex === 1);
 
             return (
-              <button
+              <div
                 key={`${slot.side}-${slot.position}`}
-                type="button"
-                onClick={() => onSelectSlot(slot)}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  // Allow highlighting & copying text directly from preview without triggering modal
+                  if (window.getSelection()?.toString().trim()) return;
+                  onSelectSlot(slot);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectSlot(slot);
+                  }
+                }}
                 onMouseEnter={() => onHoverPage(slot.pageNumber)}
                 onMouseLeave={() => onHoverPage(null)}
                 onFocus={() => onHoverPage(slot.pageNumber)}
                 onBlur={() => onHoverPage(null)}
                 aria-label={`Inspect ${slot.side} page ${slot.pageNumber}${slot.page.isBlank ? ' (blank)' : ''}`}
-                className={`group relative overflow-hidden text-left transition-colors duration-150 focus:outline-none ${
+                className={`group relative cursor-pointer overflow-hidden text-left transition-colors duration-150 focus:outline-none ${
                   isExactTarget
                     ? 'bg-[#FF6D29]/[0.11] ring-2 ring-inset ring-[#FF6D29]'
                     : isPartnerTarget
@@ -169,64 +183,15 @@ export function A4SheetPreview({
                       />
                     )}
 
-                    {/* Exact positioned lines matching PDF coordinates */}
-                    {slot.page.lines.map((line, idx) => {
-                      const leftPx = line.xFromLeftPt * scale;
-                      const topPx = padTop + line.yFromTopPt * scale;
-                      const colWidthPx = line.columnWidthPt * scale;
-                      const fontSizePx = line.fontSizePt * scale;
-                      const lineHeightPx = line.lineHeightPt * scale;
-
-                      if (line.kind === 'divider') {
-                        return (
-                          <span
-                            key={idx}
-                            className="a4-cell-text absolute text-center text-[#756C67]"
-                            style={{
-                              left: `${leftPx}px`,
-                              width: `${colWidthPx}px`,
-                              top: `${topPx}px`,
-                              fontSize: `${fontSizePx}px`,
-                              lineHeight: `${lineHeightPx}px`,
-                            }}
-                          >
-                            {line.text}
-                          </span>
-                        );
-                      }
-
-                      return (
-                        <span
-                          key={idx}
-                          className="a4-cell-text absolute whitespace-pre text-[#1F1A17]"
-                          style={{
-                            left: `${leftPx}px`,
-                            top: `${topPx}px`,
-                            fontSize: `${fontSizePx}px`,
-                            lineHeight: `${lineHeightPx}px`,
-                          }}
-                        >
-                          {line.runs.map((span, sIdx) => {
-                            const spanSizePt =
-                              span.fontSizePt ?? line.baseFontSizePt ?? line.fontSizePt;
-                            return (
-                              <span
-                                key={sIdx}
-                                style={{
-                                  fontSize: `${spanSizePt * scale}px`,
-                                  lineHeight: 1,
-                                }}
-                                className={`${span.bold ? 'font-bold text-[#14100E]' : 'font-normal'} ${
-                                  span.italic ? 'italic' : ''
-                                } ${span.underline ? 'underline decoration-[0.8px] underline-offset-[1.2px]' : ''}`}
-                              >
-                                {span.text}
-                              </span>
-                            );
-                          })}
-                        </span>
-                      );
-                    })}
+                    {/* Exact positioned lines, boxes, tables, and images matching PDF coordinates */}
+                    <RichPageLines
+                      lines={slot.page.lines}
+                      scale={scale}
+                      padTopPx={padTop}
+                      pointerEventsAutoText={true}
+                      underlineThicknessPx={0.8}
+                      underlineOffsetPx={1.2}
+                    />
 
                     {/* Footer rule */}
                     <span
@@ -274,19 +239,35 @@ export function A4SheetPreview({
                 )}
 
                 {!slot.page.isUnusedGridSlot && (
-                  <span
-                    className={`pointer-events-none absolute top-1.5 right-1.5 rounded px-1.5 py-0.5 font-mono text-[9px] font-medium tabular-nums transition-opacity duration-150 ${
-                      isActive
-                        ? 'bg-[#161316]/88 text-white opacity-100'
-                        : 'bg-[#161316]/72 text-white opacity-0 group-hover:opacity-100'
-                    }`}
-                  >
-                    {slot.side === 'front'
-                      ? `P${slot.pageNumber} · Back ${slot.physicalBackPageNumber}`
-                      : `P${slot.pageNumber} · Behind ${slot.physicalBackPageNumber}`}
-                  </span>
+                  <div className="absolute top-1.5 right-1.5 z-10 flex items-center gap-1">
+                    <span
+                      className={`pointer-events-none hidden rounded px-1.5 py-0.5 font-mono text-[9px] font-medium tabular-nums transition-opacity duration-150 sm:inline ${
+                        isActive
+                          ? 'bg-[#161316]/88 text-white opacity-100'
+                          : 'bg-[#161316]/72 text-white opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      {slot.side === 'front'
+                        ? `P${slot.pageNumber} · Back ${slot.physicalBackPageNumber}`
+                        : `P${slot.pageNumber} · Behind ${slot.physicalBackPageNumber}`}
+                    </span>
+                    {onEditPage && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditPage(slot);
+                        }}
+                        title={`Edit Page ${slot.pageNumber}`}
+                        aria-label={`Edit Page ${slot.pageNumber}`}
+                        className="flex h-6 w-6 items-center justify-center rounded-md bg-[#161316]/85 text-[#FF6D29] shadow-sm transition-all hover:bg-[#FF6D29] hover:text-[#161316] focus:opacity-100 sm:opacity-85 sm:group-hover:opacity-100"
+                      >
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>

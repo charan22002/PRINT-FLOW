@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Repeat2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Pencil, Repeat2, X } from 'lucide-react';
+import { RichPageLines } from './RichPageLines';
 import type { ImposedSlot, PageColumns, PageGeometry } from '../lib/types';
 
 interface PageInspectorModalProps {
@@ -10,6 +11,7 @@ interface PageInspectorModalProps {
   totalPages: number;
   onClose: () => void;
   onNavigatePage: (pageNumber: number) => void;
+  onEditPage?: (slot: ImposedSlot) => void;
 }
 
 export function PageInspectorModal({
@@ -20,6 +22,7 @@ export function PageInspectorModal({
   totalPages,
   onClose,
   onNavigatePage,
+  onEditPage,
 }: PageInspectorModalProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number>(1.3);
@@ -124,63 +127,14 @@ export function PageInspectorModal({
                   />
                 )}
 
-                {slot.page.lines.map((line, idx) => {
-                  const leftPx = line.xFromLeftPt * scale;
-                  const topPx = padTop + line.yFromTopPt * scale;
-                  const colWidthPx = line.columnWidthPt * scale;
-                  const fontSizePx = line.fontSizePt * scale;
-                  const lineHeightPx = line.lineHeightPt * scale;
-
-                  if (line.kind === 'divider') {
-                    return (
-                      <span
-                        key={idx}
-                        className="a4-cell-text absolute text-center text-[#756C67]"
-                        style={{
-                          left: `${leftPx}px`,
-                          width: `${colWidthPx}px`,
-                          top: `${topPx}px`,
-                          fontSize: `${fontSizePx}px`,
-                          lineHeight: `${lineHeightPx}px`,
-                        }}
-                      >
-                        {line.text}
-                      </span>
-                    );
-                  }
-
-                  return (
-                    <span
-                      key={idx}
-                      className="a4-cell-text absolute whitespace-pre text-[#1F1A17]"
-                      style={{
-                        left: `${leftPx}px`,
-                        top: `${topPx}px`,
-                        fontSize: `${fontSizePx}px`,
-                        lineHeight: `${lineHeightPx}px`,
-                      }}
-                    >
-                      {line.runs.map((span, sIdx) => {
-                        const spanSizePt =
-                          span.fontSizePt ?? line.baseFontSizePt ?? line.fontSizePt;
-                        return (
-                          <span
-                            key={sIdx}
-                            style={{
-                              fontSize: `${spanSizePt * scale}px`,
-                              lineHeight: 1,
-                            }}
-                            className={`${span.bold ? 'font-bold text-[#14100E]' : 'font-normal'} ${
-                              span.italic ? 'italic' : ''
-                            } ${span.underline ? 'underline decoration-[0.9px] underline-offset-[1.5px]' : ''}`}
-                          >
-                            {span.text}
-                          </span>
-                        );
-                      })}
-                    </span>
-                  );
-                })}
+                <RichPageLines
+                  lines={slot.page.lines}
+                  scale={scale}
+                  padTopPx={padTop}
+                  pointerEventsAutoText={false}
+                  underlineThicknessPx={0.9}
+                  underlineOffsetPx={1.5}
+                />
 
                 <span
                   className="absolute bg-[#D7D0CB]"
@@ -236,14 +190,26 @@ export function PageInspectorModal({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigatePage(slot.physicalBackPageNumber)}
-            className="pf-accent-surface pf-accent-text inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[#FF6D29]/20"
-          >
-            <Repeat2 className="h-3.5 w-3.5" />
-            Flip to Page {slot.physicalBackPageNumber}
-          </button>
+          <div className="flex items-center gap-2">
+            {onEditPage && !slot.page.isUnusedGridSlot && (
+              <button
+                type="button"
+                onClick={() => onEditPage(slot)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#FF6D29] px-3.5 text-xs font-semibold text-[#161316] transition-colors hover:bg-[#FF8043]"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Page
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigatePage(slot.physicalBackPageNumber)}
+              className="pf-accent-surface pf-accent-text inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors hover:bg-[#FF6D29]/20"
+            >
+              <Repeat2 className="h-3.5 w-3.5" />
+              Flip to Page {slot.physicalBackPageNumber}
+            </button>
+          </div>
         </div>
       </div>
     </div>
