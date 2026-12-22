@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, ExternalLink, MessageCircle, X } from 'lucide-react';
 import {
+  DEFAULT_DOCX_FILENAME,
   DEFAULT_PDF_FILENAME,
   normalizeDownloadFilename,
   triggerBrowserDownload,
@@ -59,7 +60,9 @@ export function WhatsAppShareModal({
   const digits = sanitizePhoneDigits(phone);
   const isPhoneValid = digits.length >= 10 && digits.length <= 15;
   const placeholder =
-    format === 'pdf' ? DEFAULT_PDF_FILENAME.replace(/\.pdf$/i, '') : 'My Stories';
+    format === 'pdf'
+      ? DEFAULT_PDF_FILENAME.replace(/\.pdf$/i, '')
+      : DEFAULT_DOCX_FILENAME.replace(/\.docx$/i, '');
 
   const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(WHATSAPP_FALLBACK_MESSAGE)}`;
 

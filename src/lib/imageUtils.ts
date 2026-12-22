@@ -108,21 +108,40 @@ export function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   return bytes;
 }
 
+function detectBinaryImageFormat(bytes: Uint8Array): 'png' | 'jpg' | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'png';
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpg';
+  }
+  return null;
+}
+
 /**
- * Ensures any supported image (including WEBP) can be embedded cleanly in PDF and DOCX
- * by converting WEBP to PNG bytes via canvas when needed.
+ * Ensures any supported image (including WEBP or mismatched MIME data URLs) can be embedded
+ * cleanly in PDF and DOCX by checking magic bytes and converting via canvas to PNG when needed.
  */
 export async function getExportableImageBytes(
   image: DocumentImage
 ): Promise<{ bytes: Uint8Array; format: 'png' | 'jpg' }> {
-  if (image.mimeType === 'image/png') {
-    return { bytes: dataUrlToUint8Array(image.dataUrl), format: 'png' };
-  }
-  if (image.mimeType === 'image/jpeg') {
-    return { bytes: dataUrlToUint8Array(image.dataUrl), format: 'jpg' };
+  let decoded: Uint8Array | null = null;
+  try {
+    decoded = dataUrlToUint8Array(image.dataUrl);
+    const detected = detectBinaryImageFormat(decoded);
+    if (detected === 'png') return { bytes: decoded, format: 'png' };
+    if (detected === 'jpg') return { bytes: decoded, format: 'jpg' };
+  } catch {
+    // Fall through to canvas conversion
   }
 
-  // Convert WEBP -> PNG so pdf-lib and docx always embed cleanly
+  // Convert WEBP / other browser-decodable formats -> PNG so pdf-lib and docx always embed cleanly
   if (typeof document !== 'undefined') {
     try {
       const img = await loadHtmlImage(image.dataUrl);
@@ -140,7 +159,10 @@ export async function getExportableImageBytes(
     }
   }
 
-  return { bytes: dataUrlToUint8Array(image.dataUrl), format: 'png' };
+  if (decoded && decoded.length > 0) {
+    return { bytes: decoded, format: image.mimeType === 'image/jpeg' ? 'jpg' : 'png' };
+  }
+  throw new Error('Could not decode embedded image bytes.');
 }
 
 /**

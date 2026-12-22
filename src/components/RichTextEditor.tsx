@@ -84,7 +84,7 @@ function parseSizeFromElement(el: HTMLElement): number | null {
   const dataFs = el.dataset?.fs;
   if (dataFs) {
     const parsed = Number.parseFloat(dataFs);
-    if (Number.isFinite(parsed) && parsed >= 6 && parsed <= 72) return parsed;
+    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 72) return parsed;
   }
   const inlineFs = el.style?.fontSize;
   if (inlineFs) {
@@ -93,7 +93,7 @@ function parseSizeFromElement(el: HTMLElement): number | null {
       const value = Number.parseFloat(match[1]);
       const unit = match[2].toLowerCase();
       const pt = unit === 'px' ? Number(((value * 72) / 96).toFixed(1)) : value;
-      if (Number.isFinite(pt) && pt >= 6 && pt <= 72) return pt;
+      if (Number.isFinite(pt) && pt >= 5 && pt <= 72) return pt;
     }
   }
   return null;
@@ -385,7 +385,12 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    const prevBaseFontSizeRef = useRef<number>(baseFontSizePt);
     useEffect(() => {
+      if (prevBaseFontSizeRef.current !== baseFontSizePt) {
+        prevBaseFontSizeRef.current = baseFontSizePt;
+        pendingFontSizeRef.current = null;
+      }
       const handleSelectionChange = () => {
         syncFormatState();
       };
@@ -482,7 +487,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
     };
 
     const executeFontSize = (rawSizePt: number) => {
-      const sizePt = Math.min(72, Math.max(6, Math.round(rawSizePt)));
+      const sizePt = Math.min(72, Math.max(5, Number(rawSizePt.toFixed(1))));
       const el = editorRef.current;
       if (!el) return;
 

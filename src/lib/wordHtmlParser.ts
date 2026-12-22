@@ -586,7 +586,7 @@ function mergeWordInlineStyle(el: HTMLElement, parent: WordInlineStyle): WordInl
   const fsRaw = decl['font-size'];
   if (fsRaw) {
     const pt = parseCssLengthPt(fsRaw);
-    if (pt !== undefined && pt >= 6 && pt <= 72) next.fontSizePt = Number(pt.toFixed(1));
+    if (pt !== undefined && pt >= 5 && pt <= 72) next.fontSizePt = Number(pt.toFixed(1));
   } else if (tag === 'font' && el.hasAttribute('size')) {
     const idx = Number.parseInt(el.getAttribute('size') || '', 10);
     if (WORD_FONT_SIZE_MAP[idx]) next.fontSizePt = WORD_FONT_SIZE_MAP[idx];

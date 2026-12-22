@@ -102,18 +102,58 @@ const FALLBACK_CHAIN: FontFamilyKey[] = [
 
 async function getHarfBuzz(): Promise<HarfBuzzModuleType> {
   if (!cachedHbPromise) {
-    cachedHbPromise = import('harfbuzzjs');
+    cachedHbPromise = import('harfbuzzjs').catch((err) => {
+      cachedHbPromise = null;
+      throw err;
+    });
   }
   return cachedHbPromise;
+}
+
+function isValidFontBinary(bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false;
+  const tag =
+    ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+  // TTF (0x00010000), OTF ('OTTO'), TrueType ('true'), TTC ('ttcf'), WOFF ('wOFF'), WOFF2 ('wOF2')
+  return (
+    tag === 0x00010000 ||
+    tag === 0x4f54544f ||
+    tag === 0x74727565 ||
+    tag === 0x74746366 ||
+    tag === 0x774f4646 ||
+    tag === 0x774f4632
+  );
+}
+
+function isValidWasmBinary(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 8 &&
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x61 &&
+    bytes[2] === 0x73 &&
+    bytes[3] === 0x6d
+  );
 }
 
 async function defaultFetchFontBytes(url: string): Promise<Uint8Array> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`Failed to fetch font ${url}: HTTP ${response.status}`);
+    throw new Error(`Failed to fetch asset ${url}: HTTP ${response.status}`);
+  }
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    throw new Error(`Asset ${url} returned HTML instead of a binary font/WASM file.`);
   }
   const buffer = await response.arrayBuffer();
-  return new Uint8Array(buffer);
+  const bytes = new Uint8Array(buffer);
+  const lowerUrl = url.toLowerCase();
+  if (lowerUrl.includes('.wasm') && !isValidWasmBinary(bytes)) {
+    throw new Error(`Invalid WASM binary received from ${url}.`);
+  }
+  if ((lowerUrl.includes('.ttf') || lowerUrl.includes('.otf')) && !isValidFontBinary(bytes)) {
+    throw new Error(`Invalid font binary received from ${url}.`);
+  }
+  return bytes;
 }
 
 async function loadFontBytesCached(
@@ -122,7 +162,10 @@ async function loadFontBytesCached(
 ): Promise<Uint8Array | null> {
   let pending = fontBytesCache.get(url);
   if (!pending) {
-    pending = loader(url).catch(() => null);
+    pending = loader(url).catch(() => {
+      fontBytesCache.delete(url);
+      return null;
+    });
     fontBytesCache.set(url, pending);
   }
   return pending;
@@ -183,6 +226,7 @@ async function getHbSubset(loader: FontByteLoader): Promise<HbSubsetExports | nu
         }
         return ex;
       } catch {
+        subsetWasmPromise = null;
         return null;
       }
     })();
@@ -299,7 +343,10 @@ export class UnicodePdfRenderer {
     if (!this.hb) {
       this.hb = await getHarfBuzz();
     }
-    await this.ensureFont('latin', false, false);
+    const latin = await this.ensureFont('latin', false, false);
+    if (!latin) {
+      throw new Error('Could not load the PDF text font (Noto Sans). Please check your connection and try again.');
+    }
   }
 
   private async ensureFont(
@@ -337,34 +384,46 @@ export class UnicodePdfRenderer {
       ? this.hbByUrl.get(cacheKey) ?? hbFontCache.get(cacheKey)
       : this.hbByUrl.get(cacheKey);
 
-    if (!hbEntry) {
-      const blob = new hb.Blob(finalBytes);
-      const face = new hb.Face(blob, 0);
-      const hbFont = new hb.Font(face);
-      hbEntry = {
-        cacheKey,
-        url: resolved.url,
-        family,
-        bytes: finalBytes,
-        blob,
-        face,
-        hbFont,
-        upem: face.upem || 1000,
-        usedBold: isEastAsia ? bold : resolved.usedBold,
-        usedItalic: resolved.usedItalic,
-        needsSyntheticOblique: resolved.needsSyntheticOblique,
-      };
-      if (shouldReuseGlobalHbCache) hbFontCache.set(cacheKey, hbEntry);
-      this.hbByUrl.set(cacheKey, hbEntry);
-    }
+    try {
+      if (!hbEntry) {
+        const hbBytes = finalBytes.slice();
+        const blob = new hb.Blob(hbBytes);
+        const face = new hb.Face(blob, 0);
+        const hbFont = new hb.Font(face);
+        hbEntry = {
+          cacheKey,
+          url: resolved.url,
+          family,
+          bytes: hbBytes,
+          blob,
+          face,
+          hbFont,
+          upem: face.upem || 1000,
+          usedBold: isEastAsia ? bold : resolved.usedBold,
+          usedItalic: resolved.usedItalic,
+          needsSyntheticOblique: resolved.needsSyntheticOblique,
+        };
+        if (shouldReuseGlobalHbCache) hbFontCache.set(cacheKey, hbEntry);
+        this.hbByUrl.set(cacheKey, hbEntry);
+      }
 
-    // Embed with subset: false so CIDFontType2 GIDs match HarfBuzz GIDs 1-to-1
-    // (CJK fonts are already HarfBuzz-subsetted above down to ~15–60 KB!).
-    const pdfFont = await this.pdfDoc.embedFont(finalBytes, { subset: false });
-    const resourceName = `PF${this.fontSeq++}`;
-    const entry: EmbeddedPdfFontEntry = { hbEntry, pdfFont, resourceName };
-    this.embeddedByUrl.set(cacheKey, entry);
-    return entry;
+      // Embed with subset: false so CIDFontType2 GIDs match HarfBuzz GIDs 1-to-1
+      // (CJK fonts are already HarfBuzz-subsetted above down to ~15–60 KB!).
+      // Pass a copied Uint8Array so HarfBuzz and pdf-lib never share a mutable/detached buffer.
+      const pdfFont = await this.pdfDoc.embedFont(finalBytes.slice(), { subset: false });
+      const resourceName = `PF${this.fontSeq++}`;
+      const entry: EmbeddedPdfFontEntry = { hbEntry, pdfFont, resourceName };
+      this.embeddedByUrl.set(cacheKey, entry);
+      return entry;
+    } catch (err) {
+      if (bold || italic) {
+        return this.ensureFont(family, false, false, subsetCodePoints);
+      }
+      if (family !== 'latin') {
+        return null;
+      }
+      throw err;
+    }
   }
 
   /**
@@ -424,27 +483,59 @@ export class UnicodePdfRenderer {
       neededFamilies.add('cjk-sc');
     }
 
+    const strictlyNeeded = new Set<FontFamilyKey>(neededFamilies);
+
     if (allText.match(/[^\x00-\x7f]/)) {
       neededFamilies.add('math');
       neededFamilies.add('symbols');
       neededFamilies.add('symbols2');
     }
 
-    const tasks: Array<Promise<EmbeddedPdfFontEntry | null>> = [];
+    const tasks: Array<Promise<{ fam: FontFamilyKey; isPrimary: boolean; entry: EmbeddedPdfFontEntry | null }>> = [];
     for (const fam of neededFamilies) {
       const spec = FONT_REGISTRY[fam];
       const subsetSet = cjkCodePoints.get(fam);
-      tasks.push(this.ensureFont(fam, false, false, subsetSet));
+      const isStrict = strictlyNeeded.has(fam);
+      tasks.push(
+        this.ensureFont(fam, false, false, subsetSet).then((entry) => ({
+          fam,
+          isPrimary: isStrict,
+          entry,
+        }))
+      );
       if (spec.isEastAsia) {
-        tasks.push(this.ensureFont(fam, true, false, subsetSet));
+        tasks.push(
+          this.ensureFont(fam, true, false, subsetSet).then((entry) => ({
+            fam,
+            isPrimary: false,
+            entry,
+          }))
+        );
       } else {
-        if (spec.urls.bold) tasks.push(this.ensureFont(fam, true, false));
-        if (spec.urls.italic) tasks.push(this.ensureFont(fam, false, true));
-        if (spec.urls.boldItalic) tasks.push(this.ensureFont(fam, true, true));
+        if (spec.urls.bold) {
+          tasks.push(
+            this.ensureFont(fam, true, false).then((entry) => ({ fam, isPrimary: false, entry }))
+          );
+        }
+        if (spec.urls.italic) {
+          tasks.push(
+            this.ensureFont(fam, false, true).then((entry) => ({ fam, isPrimary: false, entry }))
+          );
+        }
+        if (spec.urls.boldItalic) {
+          tasks.push(
+            this.ensureFont(fam, true, true).then((entry) => ({ fam, isPrimary: false, entry }))
+          );
+        }
       }
     }
 
-    await Promise.all(tasks);
+    const results = await Promise.all(tasks);
+    const missingRequired = results.find((r) => r.isPrimary && !r.entry);
+    if (missingRequired) {
+      const name = FONT_REGISTRY[missingRequired.fam].familyName;
+      throw new Error(`Could not load required font (${name}) for PDF export. Please check your connection and retry.`);
+    }
   }
 
   private getEmbeddedFontSync(

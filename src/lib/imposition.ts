@@ -107,8 +107,8 @@ function getBlockWordCount(
 /**
  * Default repeating cut reading sequences per layout.
  * Consecutive pairs define each card (front / back):
- * - 4 per sheet (2×2): Front [1,2,3,4], Back [6,5,8,7], Pairs 1/6 · 2/5 · 3/8 · 4/7
- * - 6 per sheet (2×3): Front [1,2,3,4,5,6], Back [10,11,12,7,8,9], Pairs 1/10 · 2/11 · 3/12 · 4/7 · 5/8 · 6/9
+ * - 4 per sheet (2×2 A4 Landscape): Front [1,2 / 3,4], Back [6,5 / 8,7], Pairs 1/6 · 2/5 · 3/8 · 4/7
+ * - 6 per sheet (3×2 A4 Landscape): Front [1,2,3 / 4,5,6], Back [10,11,12 / 7,8,9], Pairs 1/10 · 2/11 · 3/12 · 4/7 · 5/8 · 6/9
  */
 export const DEFAULT_SEQUENCE_BY_LAYOUT: Record<PagesPerSheet, readonly number[]> = {
   4: [1, 6, 2, 5, 3, 8, 4, 7],
@@ -121,14 +121,14 @@ export function getDefaultSequence(pagesPerSheet: PagesPerSheet): number[] {
   return [...DEFAULT_SEQUENCE_BY_LAYOUT[pagesPerSheet]];
 }
 
-function getSlotLabel(row: number, col: 0 | 1, pagesPerSheet: PagesPerSheet): string {
+function getSlotLabel(row: number, col: 0 | 1 | 2, pagesPerSheet: PagesPerSheet): string {
   if (pagesPerSheet === 4) {
     if (row === 0 && col === 0) return 'TL';
     if (row === 0 && col === 1) return 'TR';
     if (row === 1 && col === 0) return 'BL';
     return 'BR';
   }
-  return `R${row + 1}${col === 0 ? 'L' : 'R'}`;
+  return `R${row + 1}C${col + 1}`;
 }
 
 /**
@@ -257,7 +257,7 @@ export function parseInlineFormatting(raw: string, baseBold = false): InlineSpan
       if (closeBracket !== -1) {
         const sizeStr = raw.slice(i + 4, closeBracket).trim();
         const parsed = Number.parseFloat(sizeStr);
-        if (Number.isFinite(parsed) && parsed >= 6 && parsed <= 72) {
+        if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 72) {
           flush();
           sizeStack.push(parsed);
           i = closeBracket + 1;
@@ -786,39 +786,39 @@ export function wrapTextToLines(
 
 function getBlockStyle(kind: BlockKind, baseFontSizePt: number) {
   if (kind === 'heading1') {
-    const size = Number((baseFontSizePt * 1.26).toFixed(2));
+    const size = Number((baseFontSizePt * 1.2).toFixed(2));
     return {
       fontSizePt: size,
-      lineHeightPt: Number((size * 1.24).toFixed(2)),
-      spaceBeforePt: baseFontSizePt * 0.82,
-      spaceAfterPt: baseFontSizePt * 0.36,
+      lineHeightPt: Number((size * 1.14).toFixed(2)),
+      spaceBeforePt: baseFontSizePt * 0.4,
+      spaceAfterPt: baseFontSizePt * 0.18,
       isBold: true,
     };
   }
   if (kind === 'heading2') {
-    const size = Number((baseFontSizePt * 1.12).toFixed(2));
+    const size = Number((baseFontSizePt * 1.1).toFixed(2));
     return {
       fontSizePt: size,
-      lineHeightPt: Number((size * 1.26).toFixed(2)),
-      spaceBeforePt: baseFontSizePt * 0.68,
-      spaceAfterPt: baseFontSizePt * 0.28,
+      lineHeightPt: Number((size * 1.15).toFixed(2)),
+      spaceBeforePt: baseFontSizePt * 0.32,
+      spaceAfterPt: baseFontSizePt * 0.14,
       isBold: true,
     };
   }
   if (kind === 'divider') {
     return {
       fontSizePt: baseFontSizePt,
-      lineHeightPt: Number((baseFontSizePt * 1.0).toFixed(2)),
-      spaceBeforePt: baseFontSizePt * 0.4,
-      spaceAfterPt: baseFontSizePt * 0.4,
+      lineHeightPt: Number((baseFontSizePt * 0.75).toFixed(2)),
+      spaceBeforePt: baseFontSizePt * 0.2,
+      spaceAfterPt: baseFontSizePt * 0.2,
       isBold: false,
     };
   }
   return {
     fontSizePt: baseFontSizePt,
-    lineHeightPt: Number((baseFontSizePt * 1.38).toFixed(2)),
+    lineHeightPt: Number((baseFontSizePt * 1.16).toFixed(2)),
     spaceBeforePt: 0,
-    spaceAfterPt: baseFontSizePt * 0.44,
+    spaceAfterPt: baseFontSizePt * 0.24,
     isBold: false,
   };
 }
@@ -835,7 +835,7 @@ function baseDividerSize(fontSizePt: number): number {
 
 function computeListIndentPt(level: number | undefined, fontSizePt: number): number {
   const safeLvl = Math.min(4, Math.max(0, level ?? 0));
-  return safeLvl * (fontSizePt * 1.45);
+  return safeLvl * (fontSizePt * 1.1);
 }
 
 function getEffectiveLineRatio(
@@ -844,11 +844,11 @@ function getEffectiveLineRatio(
   customMult?: number
 ): number {
   if (customMult !== undefined && customMult >= 0.9 && customMult <= 3.0) {
-    return hasTallScript ? Math.max(customMult, 1.44) : customMult;
+    return hasTallScript ? Math.max(customMult, 1.28) : customMult;
   }
   const baseRatio =
-    kind === 'heading1' ? 1.24 : kind === 'heading2' ? 1.26 : 1.38;
-  return hasTallScript ? (kind === 'paragraph' || kind === 'listItem' ? 1.56 : 1.42) : baseRatio;
+    kind === 'heading1' ? 1.14 : kind === 'heading2' ? 1.15 : 1.16;
+  return hasTallScript ? (kind === 'paragraph' || kind === 'listItem' ? 1.34 : 1.28) : baseRatio;
 }
 
 /**
@@ -878,7 +878,7 @@ function layoutInnerBoxBlocks(
           : 0.75;
       const imgW = Math.min(safeW, safeW * Math.min(1, Math.max(0.15, img.widthFraction || 0.55)));
       const imgH = imgW * ratio;
-      if (cursorY > 0) cursorY += 3;
+      if (cursorY > 0) cursorY += 2;
       const freeSpace = Math.max(0, safeW - imgW);
       const offsetX =
         img.align === 'center' ? freeSpace / 2 : img.align === 'right' ? freeSpace : 0;
@@ -902,12 +902,12 @@ function layoutInnerBoxBlocks(
         imageXOffsetPt: Number(offsetX.toFixed(2)),
         inBox: true,
       });
-      cursorY += imgH + (i < blocks.length - 1 ? 3 : 0);
+      cursorY += imgH + (i < blocks.length - 1 ? 2 : 0);
       continue;
     }
 
     if (blk.kind === 'divider') {
-      cursorY += 4;
+      cursorY += 2.5;
       continue;
     }
 
@@ -926,7 +926,7 @@ function layoutInnerBoxBlocks(
 
     const dir = detectBaseDirection(stripInlineMarkers(blk.text));
     if (cursorY > 0) {
-      cursorY += blk.spaceBeforePt ?? (blk.kind === 'heading1' ? 3 : blk.kind === 'heading2' ? 2 : 0);
+      cursorY += blk.spaceBeforePt ?? (blk.kind === 'heading1' ? 2 : blk.kind === 'heading2' ? 1.5 : 0);
     }
 
     for (let lIdx = 0; lIdx < wrapped.length; lIdx++) {
@@ -974,7 +974,7 @@ function layoutInnerBoxBlocks(
     }
 
     if (i < blocks.length - 1) {
-      cursorY += blk.spaceAfterPt ?? (isList ? baseFontSizePt * 0.16 : baseFontSizePt * 0.28);
+      cursorY += blk.spaceAfterPt ?? (isList ? baseFontSizePt * 0.1 : baseFontSizePt * 0.18);
     }
   }
 
@@ -1103,12 +1103,12 @@ export function paginateBlocks(
           ...box.rows.map((r) => r.cells.reduce((s, c) => s + (c.colSpan ?? 1), 0))
         );
         const colW = colWidthPt / maxCols;
-        const cellPadX = tblStyle.paddingXPt ?? 5;
-        const cellPadY = tblStyle.paddingYPt ?? 4;
+        const cellPadX = tblStyle.paddingXPt ?? 3.5;
+        const cellPadY = tblStyle.paddingYPt ?? 2.5;
 
         // Pre-measure every row so the table stays together when it fits on a page
         const measuredRows = box.rows.map((row) => {
-          let rowMaxH = fontSizePt * 1.6;
+          let rowMaxH = fontSizePt * 1.25;
           let colCursor = 0;
           const cells = row.cells.map((cell) => {
             const span = Math.max(1, Math.min(maxCols - colCursor, cell.colSpan ?? 1));
@@ -1117,7 +1117,7 @@ export function paginateBlocks(
             const px = cStyle.paddingXPt ?? cellPadX;
             const py = cStyle.paddingYPt ?? cellPadY;
             const laid = layoutInnerBoxBlocks(cell.content, cellW - px * 2, fontSizePt * 0.94, images);
-            const h = Math.max(fontSizePt * 1.5 + py * 2, laid.heightPt + py * 2);
+            const h = Math.max(fontSizePt * 1.2 + py * 2, laid.heightPt + py * 2);
             if (h > rowMaxH) rowMaxH = h;
             const meta = { cell, colCursor, span, cellW, px, py, laid };
             colCursor += span;
@@ -1127,8 +1127,8 @@ export function paginateBlocks(
         });
 
         const totalTableH = measuredRows.reduce((s, r) => s + r.rowH, 0);
-        const spaceBefore = cursorY > 0 ? 5 : 0;
-        const spaceAfter = 6;
+        const spaceBefore = cursorY > 0 ? 2.5 : 0;
+        const spaceAfter = 2.5;
         if (cursorY > 0 && cursorY + spaceBefore + totalTableH <= maxH) {
           cursorY += spaceBefore;
         } else if (cursorY > 0 && totalTableH <= maxH) {
@@ -1223,12 +1223,12 @@ export function paginateBlocks(
       const bRightW = bStyle.borderRightWidthPt ?? bStyle.borderWidthPt ?? 0;
       const bTopW = bStyle.borderTopWidthPt ?? bStyle.borderWidthPt ?? 0;
       const bBottomW = bStyle.borderBottomWidthPt ?? bStyle.borderWidthPt ?? 0;
-      const padX = bStyle.paddingXPt ?? 9;
-      const padY = bStyle.paddingYPt ?? 6;
+      const padX = bStyle.paddingXPt ?? 5.5;
+      const padY = bStyle.paddingYPt ?? 3.5;
 
       const iconImg = box.iconImageId ? images[box.iconImageId] : undefined;
-      const iconReserveW = iconImg ? Math.min(26, Math.max(14, fontSizePt * 2.1)) : 0;
-      const iconGapPt = iconImg ? 7 : 0;
+      const iconReserveW = iconImg ? Math.min(24, Math.max(12, fontSizePt * 1.9)) : 0;
+      const iconGapPt = iconImg ? 5 : 0;
       const iconH = iconImg
         ? iconReserveW *
           (iconImg.naturalWidth > 0 && iconImg.naturalHeight > 0
@@ -1241,10 +1241,10 @@ export function paginateBlocks(
         colWidthPt - bLeftW - bRightW - padX * 2 - iconReserveW - iconGapPt
       );
       const laid = layoutInnerBoxBlocks(box.content || '', innerW, fontSizePt, images);
-      const innerH = Math.max(iconH, laid.heightPt, fontSizePt * 1.4);
+      const innerH = Math.max(iconH, laid.heightPt, fontSizePt * 1.18);
       const boxHeightPt = Number((bTopW + bBottomW + padY * 2 + innerH).toFixed(2));
-      const spaceBefore = cursorY > 0 ? (bStyle.spaceBeforePt ?? 5) : 0;
-      const spaceAfter = bStyle.spaceAfterPt ?? 6;
+      const spaceBefore = cursorY > 0 ? (bStyle.spaceBeforePt ?? 2.5) : 0;
+      const spaceAfter = bStyle.spaceAfterPt ?? 2.5;
 
       // Never split an information box across pages when it fits on a fresh page!
       if (cursorY > 0 && cursorY + spaceBefore + boxHeightPt > maxH) {
@@ -1348,8 +1348,8 @@ export function paginateBlocks(
         imgW *= downScale;
       }
 
-      const spaceBefore = cursorY > 0 ? 5 : 0;
-      const spaceAfter = 6;
+      const spaceBefore = cursorY > 0 ? 2.5 : 0;
+      const spaceAfter = 2.5;
       if (cursorY > 0 && cursorY + spaceBefore + imgH > maxH) {
         advanceColumnOrPage();
       } else {
@@ -1394,12 +1394,12 @@ export function paginateBlocks(
         activeFloat = {
           side: img.wrap as 'left' | 'right',
           widthPt: imgW,
-          bottomY: cursorY + imgH + 4,
-          gapPt: 9,
+          bottomY: cursorY + imgH + 1.5,
+          gapPt: 5,
         };
       } else {
         cursorY += imgH;
-        if (cursorY + spaceAfter < maxH) {
+        if (cursorY + spaceAfter <= maxH) {
           cursorY += spaceAfter;
         } else if (bIdx < blocks.length - 1) {
           advanceColumnOrPage();
@@ -1411,7 +1411,7 @@ export function paginateBlocks(
     if (block.kind === 'divider') {
       if (cursorY > 0 && cursorY + style.spaceBeforePt + style.lineHeightPt <= maxH) {
         cursorY += style.spaceBeforePt;
-        const divSize = Math.max(6.5, baseDividerSize(fontSizePt));
+        const divSize = Math.max(5, baseDividerSize(fontSizePt));
         currentLines.push({
           text: '* * *',
           runs: [{ text: '* * *', bold: false, italic: false, underline: false }],
@@ -1444,7 +1444,7 @@ export function paginateBlocks(
       block.spaceAfterPt !== undefined
         ? block.spaceAfterPt
         : isList
-          ? baseFontSizeOrDefault(fontSizePt) * 0.18
+          ? baseFontSizeOrDefault(fontSizePt) * 0.1
           : style.spaceAfterPt;
 
     // Choose wrapped lines respecting active float width (re-wraps seamlessly below float!)
@@ -1455,7 +1455,7 @@ export function paginateBlocks(
     // Avoid orphaned headings at bottom of a column/page
     if (block.kind === 'heading1' || block.kind === 'heading2') {
       const headingBlockHeight = wrappedInitial.length * style.lineHeightPt + effectiveSpaceAfter;
-      const minNextBodyLine = fontSizePt * 1.42;
+      const minNextBodyLine = fontSizePt * 1.18;
       const extraSpaceBefore = cursorY > 0 ? effectiveSpaceBefore : 0;
 
       if (cursorY > 0 && cursorY + extraSpaceBefore + headingBlockHeight + minNextBodyLine > maxH) {
@@ -1578,7 +1578,7 @@ export function paginateBlocks(
       lIdx += 1;
     }
 
-    if (cursorY + effectiveSpaceAfter < maxH) {
+    if (cursorY + effectiveSpaceAfter <= maxH) {
       cursorY += effectiveSpaceAfter;
     } else if (bIdx < blocks.length - 1) {
       advanceColumnOrPage();
@@ -1715,7 +1715,8 @@ export function buildDuplexSheets(
   }
 
   const geometry = getPageGeometry(pagesPerSheet);
-  const rows: 2 | 3 = pagesPerSheet === 6 ? 3 : 2;
+  const cols: 2 | 3 = geometry.cols === 3 ? 3 : 2;
+  const rows: 2 | 3 = geometry.rows === 3 ? 3 : 2;
   const cardsPerSheet = pagesPerSheet;
   const groupSize = sequenceTemplate.length;
   const numGroups = Math.ceil(contentPages.length / groupSize);
@@ -1763,15 +1764,15 @@ export function buildDuplexSheets(
         back: number;
         position: string;
         row: number;
-        col: 0 | 1;
+        col: 0 | 1 | 2;
         isUnused: boolean;
       }> = [];
 
       const sheetCutSequence: number[] = [];
 
       for (let slotIdx = 0; slotIdx < cardsPerSheet; slotIdx++) {
-        const row = Math.floor(slotIdx / 2);
-        const col = (slotIdx % 2) as 0 | 1;
+        const row = Math.floor(slotIdx / cols);
+        const col = (slotIdx % cols) as 0 | 1 | 2;
         const position = getSlotLabel(row, col, pagesPerSheet);
         const realCard = groupCards[cStart + slotIdx];
 
@@ -1806,60 +1807,39 @@ export function buildDuplexSheets(
       const back: ImposedSlot[] = [];
 
       for (let r = 0; r < rows; r++) {
-        const leftCard = sheetCards[r * 2];
-        const rightCard = sheetCards[r * 2 + 1];
+        for (let c = 0; c < cols; c++) {
+          const colIdx = c as 0 | 1 | 2;
+          const card = sheetCards[r * cols + c];
+          const pos = getSlotLabel(r, colIdx, pagesPerSheet);
 
-        const leftPos = getSlotLabel(r, 0, pagesPerSheet);
-        const rightPos = getSlotLabel(r, 1, pagesPerSheet);
+          front.push({
+            position: pos,
+            row: r,
+            col: colIdx,
+            side: 'front',
+            pageNumber: card.front,
+            page: resolvePage(card.isUnused, card.front),
+            physicalBackPageNumber: card.back,
+            physicalBackPosition: pos,
+          });
 
-        // Front side row: [leftCard.front | rightCard.front] => e.g. [1 | 2], [3 | 4]
-        front.push({
-          position: leftPos,
-          row: r,
-          col: 0,
-          side: 'front',
-          pageNumber: leftCard.front,
-          page: resolvePage(leftCard.isUnused, leftCard.front),
-          physicalBackPageNumber: leftCard.back,
-          physicalBackPosition: leftPos,
-        });
-        front.push({
-          position: rightPos,
-          row: r,
-          col: 1,
-          side: 'front',
-          pageNumber: rightCard.front,
-          page: resolvePage(rightCard.isUnused, rightCard.front),
-          physicalBackPageNumber: rightCard.back,
-          physicalBackPosition: rightPos,
-        });
-
-        // Back side row: [leftCard.back | rightCard.back] => e.g. [6 | 5], [8 | 7]
-        back.push({
-          position: leftPos,
-          row: r,
-          col: 0,
-          side: 'back',
-          pageNumber: leftCard.back,
-          page: resolvePage(leftCard.isUnused, leftCard.back),
-          physicalBackPageNumber: leftCard.front,
-          physicalBackPosition: leftPos,
-        });
-        back.push({
-          position: rightPos,
-          row: r,
-          col: 1,
-          side: 'back',
-          pageNumber: rightCard.back,
-          page: resolvePage(rightCard.isUnused, rightCard.back),
-          physicalBackPageNumber: rightCard.front,
-          physicalBackPosition: rightPos,
-        });
+          back.push({
+            position: pos,
+            row: r,
+            col: colIdx,
+            side: 'back',
+            pageNumber: card.back,
+            page: resolvePage(card.isUnused, card.back),
+            physicalBackPageNumber: card.front,
+            physicalBackPosition: pos,
+          });
+        }
       }
 
       sheets.push({
         sheetNumber: sheets.length + 1,
         pagesPerSheet,
+        cols,
         rows,
         basePageOffset: b,
         groupNumber: g + 1,
@@ -1906,36 +1886,29 @@ export function validateImposition(
   let duplexOrientationValid = sequenceCheck.isValid;
 
   for (const sheet of sheets) {
+    const sheetCols = sheet.cols ?? (sheet.pagesPerSheet === 6 ? 3 : 2);
     for (let r = 0; r < sheet.rows; r++) {
-      const fLeft = sheet.front[r * 2];
-      const fRight = sheet.front[r * 2 + 1];
-      const bLeft = sheet.back[r * 2];
-      const bRight = sheet.back[r * 2 + 1];
+      for (let c = 0; c < sheetCols; c++) {
+        const idx = r * sheetCols + c;
+        const fSlot = sheet.front[idx];
+        const bSlot = sheet.back[idx];
+        const card = sheet.physicalCardPairs[idx];
 
-      const cardLeft = sheet.physicalCardPairs[r * 2];
-      const cardRight = sheet.physicalCardPairs[r * 2 + 1];
+        if (
+          !fSlot ||
+          !bSlot ||
+          !card ||
+          fSlot.physicalBackPageNumber !== bSlot.pageNumber ||
+          bSlot.physicalBackPageNumber !== fSlot.pageNumber
+        ) {
+          duplexOrientationValid = false;
+          frontBackPatternValid = false;
+          continue;
+        }
 
-      if (
-        !fLeft ||
-        !fRight ||
-        !bLeft ||
-        !bRight ||
-        fLeft.physicalBackPageNumber !== bLeft.pageNumber ||
-        fRight.physicalBackPageNumber !== bRight.pageNumber ||
-        bLeft.physicalBackPageNumber !== fLeft.pageNumber ||
-        bRight.physicalBackPageNumber !== fRight.pageNumber
-      ) {
-        duplexOrientationValid = false;
-        frontBackPatternValid = false;
-      }
-
-      if (
-        fLeft.pageNumber !== cardLeft.front ||
-        bLeft.pageNumber !== cardLeft.back ||
-        fRight.pageNumber !== cardRight.front ||
-        bRight.pageNumber !== cardRight.back
-      ) {
-        frontBackPatternValid = false;
+        if (fSlot.pageNumber !== card.front || bSlot.pageNumber !== card.back) {
+          frontBackPatternValid = false;
+        }
       }
     }
 

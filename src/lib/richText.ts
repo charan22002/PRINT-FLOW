@@ -239,7 +239,7 @@ function parseFontSizeFromElement(el: HTMLElement): number | undefined {
   const dataFs = el.dataset?.fs;
   if (dataFs) {
     const parsed = Number.parseFloat(dataFs);
-    if (Number.isFinite(parsed) && parsed >= 6 && parsed <= 72) return parsed;
+    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 72) return parsed;
   }
 
   const inlineFs = el.style?.fontSize;
@@ -249,7 +249,7 @@ function parseFontSizeFromElement(el: HTMLElement): number | undefined {
       const value = Number.parseFloat(match[1]);
       const unit = match[2].toLowerCase();
       const pt = unit === 'px' ? Number(((value * 72) / 96).toFixed(1)) : value;
-      if (Number.isFinite(pt) && pt >= 6 && pt <= 72) return pt;
+      if (Number.isFinite(pt) && pt >= 5 && pt <= 72) return pt;
     }
   }
 

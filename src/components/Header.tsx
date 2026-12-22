@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, FileText, Menu, Moon, Sun, X } from 'lucide-react';
+import { Download, FileText, Loader2, Menu, Moon, Sun, X } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
@@ -108,10 +108,14 @@ export function Header({
           <button
             type="button"
             onClick={onDownloadPdf}
-            disabled={!canDownload || isExportingPdf}
+            disabled={!canDownload || isExportingPdf || isExportingDocx}
             className="hidden min-h-[38px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#FF6D29] px-4 py-2 text-sm font-semibold text-[#161316] transition-all duration-150 hover:bg-[#FF8043] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6D29] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pf-bg)] disabled:cursor-not-allowed disabled:opacity-45 sm:inline-flex"
           >
-            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {isExportingPdf ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
             <span>{isExportingPdf ? 'Building...' : 'Download PDF'}</span>
           </button>
 
@@ -164,20 +168,28 @@ export function Header({
             <button
               type="button"
               onClick={() => closeMenuAndRun(onDownloadPdf)}
-              disabled={!canDownload || isExportingPdf}
+              disabled={!canDownload || isExportingPdf || isExportingDocx}
               className="inline-flex min-h-[42px] touch-manipulation items-center justify-center gap-1.5 rounded-lg bg-[#FF6D29] px-3 text-xs font-semibold text-[#161316] transition-colors hover:bg-[#FF8043] disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {isExportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
               <span>{isExportingPdf ? 'Building...' : 'Download PDF'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => closeMenuAndRun(onDownloadWord)}
-              disabled={!canDownload || isExportingDocx}
+              disabled={!canDownload || isExportingPdf || isExportingDocx}
               className="pf-secondary-btn inline-flex min-h-[42px] touch-manipulation items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             >
-              <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {isExportingDocx ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
               <span>{isExportingDocx ? 'Building...' : 'Download Word'}</span>
             </button>
           </div>

@@ -99,7 +99,6 @@ export const FONT_REGISTRY: Record<FontFamilyKey, FontFamilySpec> = {
     approxAdvanceEm: 0.72,
     urls: {
       regular: '/fonts/NotoSansSymbols-Regular.ttf',
-      bold: '/fonts/NotoSansSymbols-Bold.ttf',
     },
   },
   symbols2: {

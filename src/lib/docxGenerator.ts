@@ -7,8 +7,8 @@ import {
   ImageRun,
   LineRuleType,
   Packer,
-  PageBreak,
   PageNumber,
+  PageOrientation,
   Paragraph,
   ShadingType,
   Table,
@@ -22,6 +22,15 @@ import {
 } from 'docx';
 import { getExportableImageBytes } from './imageUtils';
 import { parseDocumentBlocks, parseInlineFormatting } from './imposition';
+import { DOCX_MIME_TYPE } from './pdfGenerator';
+import {
+  A4_LONG_TWIPS,
+  A4_SHORT_TWIPS,
+  buildMicroPhysicalSides,
+  buildNormalPhysicalPages,
+  derivePhysicalGridSpec,
+  type PhysicalGridSpec,
+} from './physicalLayout';
 import { detectBaseDirection } from './unicodeFonts';
 import type {
   BlockKind,
@@ -49,17 +58,8 @@ interface PreparedDocxImage {
   format: 'png' | 'jpg';
 }
 
-/** Exact ISO 216 A4 portrait dimensions in OOXML twips (210 mm × 297 mm) */
-const A4_WIDTH_TWIPS = 11906;
-const A4_HEIGHT_TWIPS = 16838;
-const CELL_WIDTH_TWIPS = 5953; // Exact half width (105 mm)
-const NORMAL_MARGIN_TWIPS = 960; // 48 pt (~17 mm) standard readable margins
-
-// Full-height outer row heights with no watermark space reserved
-const CELL_HEIGHT_TWIPS_BY_LAYOUT: Record<PagesPerSheet, number> = {
-  4: 8280, // 2 × 8280 = 16560 twips (~278 twips bottom clearance on 16838 A4)
-  6: 5520, // 3 × 5520 = 16560 twips (~278 twips bottom clearance on 16838 A4)
-};
+const ZERO_TABLE_MARGINS = { top: 0, bottom: 0, left: 0, right: 0 } as const;
+const ZERO_TABLE_INDENT = { size: 0, type: WidthType.DXA } as const;
 
 const NO_BORDER = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' } as const;
 const CUT_BORDER = { style: BorderStyle.DASHED, size: 4, color: 'B8B1AC' } as const;
@@ -72,6 +72,9 @@ interface GroupedBlock {
   fontSizePt: number;
   direction: 'ltr' | 'rtl';
   align?: TextAlign;
+  sourceBlockIndex?: number;
+  yFromTopPt: number;
+  yBottomPt: number;
   lineHeightMult?: number;
   spaceBeforePt?: number;
   spaceAfterPt?: number;
@@ -111,6 +114,37 @@ function buildDocxBoxBorders(style: BoxStyle) {
     bottom: buildDocxBorder(style.borderBottomWidthPt ?? defW, style.borderBottomColor ?? defC),
     left: buildDocxBorder(style.borderLeftWidthPt ?? defW, style.borderLeftColor ?? defC),
   };
+}
+
+function buildMicroSpacerParagraph(gapPt = 1): Paragraph {
+  const totalTwips = Math.max(20, Math.round(gapPt * 20));
+  return new Paragraph({
+    spacing: {
+      before: 0,
+      after: Math.max(0, totalTwips - 20),
+      line: 20,
+      lineRule: LineRuleType.EXACT,
+    },
+    children: [
+      new TextRun({
+        text: '',
+        font: { ascii: 'Noto Sans', hAnsi: 'Noto Sans', cs: 'Noto Sans', eastAsia: 'Noto Sans' },
+        size: 2,
+      }),
+    ],
+  });
+}
+
+function ensureEndsWithParagraph(children: Array<Paragraph | Table>): Array<Paragraph | Table> {
+  if (children.length === 0) {
+    return [buildMicroSpacerParagraph(1)];
+  }
+  const last = children[children.length - 1];
+  if (last instanceof Table) {
+    // Prevent docx/Word from injecting a full-height default paragraph after nested tables
+    return [...children, buildMicroSpacerParagraph(1)];
+  }
+  return children;
 }
 
 function appendRuns(target: InlineSpan[], incoming: InlineSpan[], addLeadingSpace: boolean) {
@@ -155,6 +189,7 @@ function groupLinesIntoEditableBlocks(lines: PageLine[]): GroupedBlock[] {
     if (line.inBox) continue;
 
     const baseSize = line.baseFontSizePt ?? line.fontSizePt;
+    const lineBottom = line.yFromTopPt + line.lineHeightPt;
 
     if (line.isBoxAnchor && line.boxData) {
       grouped.push({
@@ -162,6 +197,9 @@ function groupLinesIntoEditableBlocks(lines: PageLine[]): GroupedBlock[] {
         runs: [],
         fontSizePt: baseSize,
         direction: 'ltr',
+        sourceBlockIndex: line.sourceBlockIndex,
+        yFromTopPt: line.yFromTopPt,
+        yBottomPt: line.boxRect ? line.boxRect.yPt + line.boxRect.heightPt : lineBottom,
         boxData: line.boxData,
       });
       continue;
@@ -172,15 +210,19 @@ function groupLinesIntoEditableBlocks(lines: PageLine[]): GroupedBlock[] {
     }
 
     if (line.kind === 'image' && line.image) {
+      const imgH = line.imageHeightPt ?? line.lineHeightPt;
       grouped.push({
         kind: 'image',
         runs: [],
         fontSizePt: baseSize,
         direction: 'ltr',
         align: line.align ?? line.image.align,
+        sourceBlockIndex: line.sourceBlockIndex,
+        yFromTopPt: line.yFromTopPt,
+        yBottomPt: line.yFromTopPt + imgH,
         image: line.image,
         imageWidthPt: line.imageWidthPt,
-        imageHeightPt: line.imageHeightPt,
+        imageHeightPt: imgH,
         imageXOffsetPt: line.imageXOffsetPt,
       });
       continue;
@@ -192,25 +234,42 @@ function groupLinesIntoEditableBlocks(lines: PageLine[]): GroupedBlock[] {
         runs: [{ text: '* * *', bold: false, italic: false, underline: false }],
         fontSizePt: baseSize,
         direction: 'ltr',
+        sourceBlockIndex: line.sourceBlockIndex,
+        yFromTopPt: line.yFromTopPt,
+        yBottomPt: lineBottom,
       });
       continue;
     }
 
     const prev = grouped[grouped.length - 1];
-    if (!line.startsBlock && prev && prev.kind === line.kind) {
+    const lineDir = line.direction ?? 'ltr';
+    const canMergeWithPrev =
+      !line.startsBlock &&
+      prev &&
+      prev.kind === line.kind &&
+      prev.direction === lineDir &&
+      prev.align === line.align &&
+      prev.listMarker === line.listMarker &&
+      prev.sourceBlockIndex === line.sourceBlockIndex;
+
+    if (canMergeWithPrev && prev) {
       const prevText = prev.runs[prev.runs.length - 1]?.text ?? '';
       const nextText = line.runs[0]?.text ?? '';
       const prevCp = prevText.length > 0 ? (Array.from(prevText).pop()?.codePointAt(0) ?? 0) : 0;
       const nextCp = nextText.length > 0 ? (nextText.codePointAt(0) ?? 0) : 0;
       const shouldAddSpace = !(isCjkCodePoint(prevCp) && isCjkCodePoint(nextCp));
       appendRuns(prev.runs, line.runs, shouldAddSpace);
+      prev.yBottomPt = Math.max(prev.yBottomPt, lineBottom);
     } else {
       grouped.push({
         kind: line.kind,
         runs: line.runs.map((r) => ({ ...r })),
         fontSizePt: baseSize,
-        direction: line.direction ?? 'ltr',
+        direction: lineDir,
         align: line.align,
+        sourceBlockIndex: line.sourceBlockIndex,
+        yFromTopPt: line.yFromTopPt,
+        yBottomPt: lineBottom,
         lineHeightMult: line.lineHeightMult,
         spaceBeforePt: line.spaceBeforePt,
         spaceAfterPt: line.spaceAfterPt,
@@ -305,7 +364,15 @@ function canonicalToDocxParagraphs(
       out.push(
         new Paragraph({
           alignment: AlignmentType.CENTER,
-          children: [new TextRun({ text: '* * *', size: Math.round(baseFontSizePt * 2), color: '7A726D' })],
+          spacing: { before: 20, after: 20, line: Math.round(baseFontSizePt * 1.2 * 20), lineRule: LineRuleType.AT_LEAST },
+          children: [
+            new TextRun({
+              text: '* * *',
+              font: { ascii: 'Noto Sans', hAnsi: 'Noto Sans', cs: 'Noto Sans', eastAsia: 'Noto Sans' },
+              size: Math.round(baseFontSizePt * 2),
+              color: '7A726D',
+            }),
+          ],
         })
       );
       continue;
@@ -315,14 +382,23 @@ function canonicalToDocxParagraphs(
     const isList = blk.kind === 'listItem';
     const textForDir = isList && blk.listMarker ? `${blk.listMarker} ${blk.text}` : blk.text;
     const isRtl = detectBaseDirection(textForDir) === 'rtl';
-    const blkSize = isH1 ? baseFontSizePt * 1.25 : isH2 ? baseFontSizePt * 1.12 : baseFontSizePt;
+    const blkSize = isH1 ? baseFontSizePt * 1.2 : isH2 ? baseFontSizePt * 1.1 : baseFontSizePt;
     const rawRuns = parseInlineFormatting(blk.text, defaultBold || isH1 || isH2);
     const runs =
       isList && blk.listMarker
         ? [{ text: `${blk.listMarker} `, bold: false, italic: false, underline: false }, ...rawRuns]
         : rawRuns;
+    const maxSpanSizePt = Math.max(
+      blkSize,
+      ...runs.map((span) => span.fontSizePt ?? blkSize)
+    );
     const hasTall = needsTallLineHeightForText(runs.map((r) => r.text).join(''));
-    const lineMult = blk.lineHeightMult ?? (hasTall ? 1.48 : 1.32);
+    const lineMult = blk.lineHeightMult ?? (hasTall ? 1.34 : 1.16);
+    // CRITICAL OOXML unit rule: AUTO uses 240ths of a line; AT_LEAST/EXACT use twips (1 pt = 20 twips)
+    const lineRule = hasTall ? LineRuleType.AT_LEAST : LineRuleType.AUTO;
+    const lineValue = hasTall
+      ? Math.round(maxSpanSizePt * lineMult * 20)
+      : Math.round(lineMult * 240);
 
     out.push(
       new Paragraph({
@@ -330,41 +406,51 @@ function canonicalToDocxParagraphs(
         alignment: resolveDocxAlignment(blk.align ?? defaultAlign, isRtl),
         indent: isList
           ? {
-              left: Math.round(((blk.listIndentLevel ?? 0) + 1) * 180),
-              hanging: 140,
+              left: Math.round(((blk.listIndentLevel ?? 0) + 1) * 140),
+              hanging: 110,
             }
           : undefined,
         spacing: {
-          before: i === 0 ? 0 : Math.round((blk.spaceBeforePt ?? 2) * 20),
-          after: i === blocks.length - 1 ? 0 : Math.round((blk.spaceAfterPt ?? 3) * 20),
-          line: Math.round(blkSize * lineMult * 20),
-          lineRule: hasTall ? LineRuleType.AT_LEAST : LineRuleType.AUTO,
+          before: i === 0 ? 0 : Math.round((blk.spaceBeforePt ?? (isH1 ? 2 : isH2 ? 1.5 : 0)) * 20),
+          after:
+            i === blocks.length - 1
+              ? 0
+              : Math.round((blk.spaceAfterPt ?? (isList ? baseFontSizePt * 0.1 : baseFontSizePt * 0.18)) * 20),
+          line: lineValue,
+          lineRule,
         },
         children: buildDocxTextRuns(runs, blkSize, isRtl),
       })
     );
   }
-  return out.length > 0 ? out : [new Paragraph({ children: [] })];
+  return out.length > 0 ? out : [new Paragraph({ spacing: { before: 0, after: 0 }, children: [] })];
 }
 
 function buildRichBoxTable(
   box: RichBoxData,
   baseFontSizePt: number,
-  imageDataMap: Map<string, PreparedDocxImage>
+  imageDataMap: Map<string, PreparedDocxImage>,
+  availWidthTwips: number
 ): Table {
   const bStyle = box.style;
   const fillHex = toDocxHex(bStyle.bgColor, 'FAF4EF');
-  const padX = Math.round((bStyle.paddingXPt ?? 9) * 20);
-  const padY = Math.round((bStyle.paddingYPt ?? 6) * 20);
+  const padX = Math.round((bStyle.paddingXPt ?? 5.5) * 20);
+  const padY = Math.round((bStyle.paddingYPt ?? 3.5) * 20);
   const borders = buildDocxBoxBorders(bStyle);
   const iconPrepared = box.iconImageId ? imageDataMap.get(box.iconImageId) : undefined;
   const bodyParas = canonicalToDocxParagraphs(box.content || '', baseFontSizePt);
+  const safeWidth = Math.max(800, Math.round(availWidthTwips));
 
   if (iconPrepared) {
-    const iconColTwips = 540;
+    const iconColTwips = Math.min(540, Math.round(safeWidth * 0.25));
+    const textColTwips = Math.max(400, safeWidth - iconColTwips);
     const iconPx = 22;
     return new Table({
-      width: { size: 100, type: WidthType.PERCENTAGE },
+      width: { size: safeWidth, type: WidthType.DXA },
+      columnWidths: [iconColTwips, textColTwips],
+      margins: ZERO_TABLE_MARGINS,
+      indent: ZERO_TABLE_INDENT,
+      layout: TableLayoutType.FIXED,
       borders: {
         ...borders,
         insideHorizontal: NO_BORDER,
@@ -378,7 +464,7 @@ function buildRichBoxTable(
               width: { size: iconColTwips, type: WidthType.DXA },
               verticalAlign: VerticalAlign.TOP,
               shading: fillHex ? { type: ShadingType.CLEAR, fill: fillHex, color: 'auto' } : undefined,
-              margins: { top: padY, bottom: padY, left: padX, right: 80 },
+              margins: { top: padY, bottom: padY, left: padX, right: 60 },
               borders: { top: borders.top, bottom: borders.bottom, left: borders.left, right: NO_BORDER },
               children: [
                 new Paragraph({
@@ -394,6 +480,7 @@ function buildRichBoxTable(
               ],
             }),
             new TableCell({
+              width: { size: textColTwips, type: WidthType.DXA },
               verticalAlign: VerticalAlign.TOP,
               shading: fillHex ? { type: ShadingType.CLEAR, fill: fillHex, color: 'auto' } : undefined,
               margins: { top: padY, bottom: padY, left: 60, right: padX },
@@ -407,7 +494,11 @@ function buildRichBoxTable(
   }
 
   return new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
+    width: { size: safeWidth, type: WidthType.DXA },
+    columnWidths: [safeWidth],
+    margins: ZERO_TABLE_MARGINS,
+    indent: ZERO_TABLE_INDENT,
+    layout: TableLayoutType.FIXED,
     borders: {
       ...borders,
       insideHorizontal: NO_BORDER,
@@ -418,6 +509,7 @@ function buildRichBoxTable(
         cantSplit: true,
         children: [
           new TableCell({
+            width: { size: safeWidth, type: WidthType.DXA },
             verticalAlign: VerticalAlign.TOP,
             shading: fillHex ? { type: ShadingType.CLEAR, fill: fillHex, color: 'auto' } : undefined,
             margins: { top: padY, bottom: padY, left: padX, right: padX },
@@ -432,26 +524,49 @@ function buildRichBoxTable(
 
 function buildRichDataTable(
   box: RichBoxData,
-  baseFontSizePt: number
+  baseFontSizePt: number,
+  availWidthTwips: number
 ): Table {
   const rows = box.rows ?? [];
+  const safeWidth = Math.max(800, Math.round(availWidthTwips));
+  const colCount = Math.max(
+    1,
+    ...rows.map((r) => r.cells.reduce((sum, c) => sum + Math.max(1, c.colSpan ?? 1), 0))
+  );
+  const baseColWidth = Math.floor(safeWidth / colCount);
+  const columnWidths: number[] = Array.from({ length: colCount }, (_, idx) =>
+    idx === colCount - 1 ? safeWidth - baseColWidth * (colCount - 1) : baseColWidth
+  );
+
   const tblBorders = buildDocxBoxBorders({
     borderColor: box.style.borderColor ?? '#CFC6BE',
     borderWidthPt: box.style.borderWidthPt ?? 0.6,
   });
 
   return new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
+    width: { size: safeWidth, type: WidthType.DXA },
+    columnWidths,
+    margins: ZERO_TABLE_MARGINS,
+    indent: ZERO_TABLE_INDENT,
+    layout: TableLayoutType.FIXED,
     borders: {
       ...tblBorders,
       insideHorizontal: tblBorders.top,
       insideVertical: tblBorders.left,
     },
     rows: rows.map(
-      (row) =>
-        new TableRow({
+      (row) => {
+        let colCursor = 0;
+        return new TableRow({
           cantSplit: true,
           children: row.cells.map((cell) => {
+            const span = Math.max(1, cell.colSpan ?? 1);
+            let cellWidth = 0;
+            for (let k = 0; k < span; k++) {
+              cellWidth += columnWidths[Math.min(colCount - 1, colCursor + k)] ?? baseColWidth;
+            }
+            colCursor += span;
+
             const cStyle = cell.style ?? {};
             const cellBorders = buildDocxBoxBorders({
               borderColor: cStyle.borderColor ?? box.style.borderColor ?? '#CFC6BE',
@@ -468,11 +583,12 @@ function buildRichDataTable(
             const fillHex = toDocxHex(
               cStyle.bgColor ?? (cell.isHeader ? '#F2ECE6' : box.style.bgColor)
             );
-            const px = Math.round((cStyle.paddingXPt ?? box.style.paddingXPt ?? 6) * 20);
-            const py = Math.round((cStyle.paddingYPt ?? box.style.paddingYPt ?? 4) * 20);
+            const px = Math.round((cStyle.paddingXPt ?? box.style.paddingXPt ?? 3.5) * 20);
+            const py = Math.round((cStyle.paddingYPt ?? box.style.paddingYPt ?? 2.5) * 20);
 
             return new TableCell({
-              columnSpan: cell.colSpan && cell.colSpan > 1 ? cell.colSpan : undefined,
+              width: { size: cellWidth, type: WidthType.DXA },
+              columnSpan: span > 1 ? span : undefined,
               verticalAlign: VerticalAlign.TOP,
               shading: fillHex ? { type: ShadingType.CLEAR, fill: fillHex, color: 'auto' } : undefined,
               margins: { top: py, bottom: py, left: px, right: px },
@@ -485,50 +601,251 @@ function buildRichDataTable(
               ),
             });
           }),
-        })
+        });
+      }
     ),
+  });
+}
+
+function buildTextBlockParagraph(
+  block: GroupedBlock,
+  isFirst: boolean,
+  pageBreakBefore = false
+): Paragraph {
+  const baseHalfPoints = Math.round(block.fontSizePt * 2);
+
+  if (block.kind === 'divider') {
+    return new Paragraph({
+      alignment: AlignmentType.CENTER,
+      pageBreakBefore: pageBreakBefore || undefined,
+      spacing: {
+        before: isFirst ? 0 : Math.round(block.fontSizePt * 4),
+        after: Math.round(block.fontSizePt * 4),
+        line: Math.round(block.fontSizePt * 15),
+        lineRule: LineRuleType.AT_LEAST,
+      },
+      children: [
+        new TextRun({
+          text: '* * *',
+          font: { ascii: 'Noto Sans', hAnsi: 'Noto Sans', cs: 'Noto Sans', eastAsia: 'Noto Sans' },
+          size: baseHalfPoints,
+          color: '7A726D',
+        }),
+      ],
+    });
+  }
+
+  const blockText = block.runs.map((r) => r.text).join('');
+  const hasTallScript = needsTallLineHeightForText(blockText);
+  const isRtl = block.direction === 'rtl';
+  const maxSpanSizePt = Math.max(
+    block.fontSizePt,
+    ...block.runs.map((span) => span.fontSizePt ?? block.fontSizePt)
+  );
+  // Always use AT_LEAST so Telugu, Devanagari, Arabic, bold, headings, and custom fonts never clip in Word/LibreOffice
+  const lineRule = LineRuleType.AT_LEAST;
+
+  const textRuns = buildDocxTextRuns(block.runs, block.fontSizePt, isRtl);
+  const alignment = resolveDocxAlignment(block.align, isRtl);
+
+  if (block.kind === 'heading1') {
+    return new Paragraph({
+      bidirectional: isRtl,
+      alignment,
+      pageBreakBefore: pageBreakBefore || undefined,
+      spacing: {
+        before: isFirst ? 0 : Math.round(block.fontSizePt * 6.7),
+        after: Math.round(block.fontSizePt * 3),
+        line: Math.round(maxSpanSizePt * (hasTallScript ? 1.28 : 1.14) * 20),
+        lineRule,
+      },
+      children: textRuns,
+    });
+  }
+
+  if (block.kind === 'heading2') {
+    return new Paragraph({
+      bidirectional: isRtl,
+      alignment,
+      pageBreakBefore: pageBreakBefore || undefined,
+      spacing: {
+        before: isFirst ? 0 : Math.round(block.fontSizePt * 5.8),
+        after: Math.round(block.fontSizePt * 2.5),
+        line: Math.round(maxSpanSizePt * (hasTallScript ? 1.28 : 1.15) * 20),
+        lineRule,
+      },
+      children: textRuns,
+    });
+  }
+
+  const isList = block.kind === 'listItem';
+  const lineMult = block.lineHeightMult ?? (hasTallScript ? 1.34 : 1.16);
+  const beforeTwips =
+    block.spaceBeforePt !== undefined ? Math.round(block.spaceBeforePt * 20) : 0;
+  const afterTwips =
+    block.spaceAfterPt !== undefined
+      ? Math.round(block.spaceAfterPt * 20)
+      : Math.round(block.fontSizePt * (isList ? 0.1 : 0.24) * 20);
+
+  return new Paragraph({
+    bidirectional: isRtl,
+    alignment,
+    pageBreakBefore: pageBreakBefore || undefined,
+    indent: isList
+      ? {
+          left: Math.round(((block.listIndentLevel ?? 0) + 1) * 160),
+          hanging: 115,
+        }
+      : undefined,
+    spacing: {
+      before: isFirst ? 0 : beforeTwips,
+      after: afterTwips,
+      line: Math.round(maxSpanSizePt * lineMult * 20),
+      lineRule,
+    },
+    children: textRuns,
   });
 }
 
 function blocksToParagraphs(
   blocks: GroupedBlock[],
-  imageDataMap: Map<string, PreparedDocxImage>
+  imageDataMap: Map<string, PreparedDocxImage>,
+  availWidthTwips: number
 ): Array<Paragraph | Table> {
   const paragraphs: Array<Paragraph | Table> = [];
+  const ptToPx = 96 / 72; // OOXML ImageRun transformation uses CSS pixels (96 DPI)
+  const safeWidth = Math.max(800, Math.round(availWidthTwips));
 
-  blocks.forEach((block, idx) => {
-    const baseHalfPoints = Math.round(block.fontSizePt * 2);
+  let idx = 0;
+  while (idx < blocks.length) {
+    const block = blocks[idx];
     const isFirst = idx === 0;
 
     if (block.kind === 'box' && block.boxData) {
-      paragraphs.push(buildRichBoxTable(block.boxData, block.fontSizePt, imageDataMap));
-      paragraphs.push(
-        new Paragraph({
-          spacing: { before: 0, after: Math.round((block.boxData.style.spaceAfterPt ?? 4) * 20) },
-          children: [],
-        })
-      );
-      return;
+      paragraphs.push(buildRichBoxTable(block.boxData, block.fontSizePt, imageDataMap, safeWidth));
+      const gapPt = block.boxData.style.spaceAfterPt ?? 2.5;
+      if (gapPt > 0.2 && idx < blocks.length - 1) {
+        paragraphs.push(buildMicroSpacerParagraph(gapPt));
+      }
+      idx++;
+      continue;
     }
 
     if (block.kind === 'table' && block.boxData) {
-      paragraphs.push(buildRichDataTable(block.boxData, block.fontSizePt));
-      paragraphs.push(
-        new Paragraph({
-          spacing: { before: 0, after: 100 },
-          children: [],
-        })
-      );
-      return;
+      paragraphs.push(buildRichDataTable(block.boxData, block.fontSizePt, safeWidth));
+      const gapPt = block.boxData.style.spaceAfterPt ?? 2.5;
+      if (gapPt > 0.2 && idx < blocks.length - 1) {
+        paragraphs.push(buildMicroSpacerParagraph(gapPt));
+      }
+      idx++;
+      continue;
     }
 
     if (block.kind === 'image' && block.image) {
       const prepared = imageDataMap.get(block.image.id);
-      if (!prepared) return;
-      // OOXML ImageRun transformation uses CSS pixels (96 DPI), 1 pt = 96/72 px
-      const ptToPx = 96 / 72;
-      const wPx = Math.max(12, Math.round((block.imageWidthPt ?? 120) * ptToPx));
-      const hPx = Math.max(12, Math.round((block.imageHeightPt ?? 90) * ptToPx));
+      if (!prepared) {
+        idx++;
+        continue;
+      }
+      const imgWPt = block.imageWidthPt ?? 120;
+      const imgHPt = block.imageHeightPt ?? 90;
+      const wPx = Math.max(12, Math.round(imgWPt * ptToPx));
+      const hPx = Math.max(12, Math.round(imgHPt * ptToPx));
+      const wrapMode = block.image.wrap ?? 'block';
+
+      // Preserve side-by-side floated image text wrapping using a borderless fixed-DXA 2-column table
+      if (wrapMode === 'left' || wrapMode === 'right') {
+        const wrappedBlocks: GroupedBlock[] = [];
+        let lookahead = idx + 1;
+        while (lookahead < blocks.length) {
+          const candidate = blocks[lookahead];
+          const isTextKind =
+            candidate.kind === 'paragraph' ||
+            candidate.kind === 'heading1' ||
+            candidate.kind === 'heading2' ||
+            candidate.kind === 'listItem' ||
+            candidate.kind === 'divider';
+          if (!isTextKind) break;
+          if (candidate.yFromTopPt < block.yBottomPt - 0.5) {
+            wrappedBlocks.push(candidate);
+            lookahead++;
+          } else {
+            break;
+          }
+        }
+
+        if (wrappedBlocks.length > 0) {
+          const gapTwips = 100; // 5 pt gap matched to imposition.ts
+          const imgColTwips = Math.min(
+            Math.round(safeWidth * 0.65),
+            Math.max(400, Math.round(imgWPt * 20) + gapTwips)
+          );
+          const textColTwips = Math.max(400, safeWidth - imgColTwips);
+
+          const imgCell = new TableCell({
+            width: { size: imgColTwips, type: WidthType.DXA },
+            verticalAlign: VerticalAlign.TOP,
+            margins: {
+              top: 0,
+              bottom: 30,
+              left: wrapMode === 'right' ? gapTwips : 0,
+              right: wrapMode === 'left' ? gapTwips : 0,
+            },
+            borders: { top: NO_BORDER, bottom: NO_BORDER, left: NO_BORDER, right: NO_BORDER },
+            children: [
+              new Paragraph({
+                alignment: wrapMode === 'right' ? AlignmentType.RIGHT : AlignmentType.LEFT,
+                spacing: { before: 0, after: 0 },
+                children: [
+                  new ImageRun({
+                    type: prepared.format,
+                    data: prepared.bytes,
+                    transformation: { width: wPx, height: hPx },
+                  }),
+                ],
+              }),
+            ],
+          });
+
+          const textCell = new TableCell({
+            width: { size: textColTwips, type: WidthType.DXA },
+            verticalAlign: VerticalAlign.TOP,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            borders: { top: NO_BORDER, bottom: NO_BORDER, left: NO_BORDER, right: NO_BORDER },
+            children: wrappedBlocks.map((wb, wIdx) => buildTextBlockParagraph(wb, wIdx === 0)),
+          });
+
+          paragraphs.push(
+            new Table({
+              width: { size: safeWidth, type: WidthType.DXA },
+              columnWidths: wrapMode === 'left' ? [imgColTwips, textColTwips] : [textColTwips, imgColTwips],
+              margins: ZERO_TABLE_MARGINS,
+              indent: ZERO_TABLE_INDENT,
+              layout: TableLayoutType.FIXED,
+              borders: {
+                top: NO_BORDER,
+                bottom: NO_BORDER,
+                left: NO_BORDER,
+                right: NO_BORDER,
+                insideHorizontal: NO_BORDER,
+                insideVertical: NO_BORDER,
+              },
+              rows: [
+                new TableRow({
+                  cantSplit: true,
+                  children: wrapMode === 'left' ? [imgCell, textCell] : [textCell, imgCell],
+                }),
+              ],
+            })
+          );
+          if (lookahead < blocks.length) {
+            paragraphs.push(buildMicroSpacerParagraph(2));
+          }
+          idx = lookahead;
+          continue;
+        }
+      }
+
       const hasOffset = Math.abs(block.image.offsetXFraction ?? 0) > 0.01;
       const alignment = hasOffset
         ? AlignmentType.LEFT
@@ -541,8 +858,8 @@ function blocksToParagraphs(
           alignment,
           indent: indentLeft !== undefined ? { left: indentLeft } : undefined,
           spacing: {
-            before: isFirst ? 0 : 100,
-            after: 120,
+            before: isFirst ? 0 : 40,
+            after: 40,
           },
           children: [
             new ImageRun({
@@ -556,111 +873,13 @@ function blocksToParagraphs(
           ],
         })
       );
-      return;
+      idx++;
+      continue;
     }
 
-    if (block.kind === 'divider') {
-      paragraphs.push(
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: {
-            before: isFirst ? 0 : Math.round(block.fontSizePt * 8),
-            after: Math.round(block.fontSizePt * 8),
-            line: Math.round(block.fontSizePt * 20),
-            lineRule: LineRuleType.EXACT,
-          },
-          children: [
-            new TextRun({
-              text: '* * *',
-              font: { ascii: 'Noto Sans', hAnsi: 'Noto Sans', cs: 'Noto Sans', eastAsia: 'Noto Sans' },
-              size: baseHalfPoints,
-              color: '7A726D',
-            }),
-          ],
-        })
-      );
-      return;
-    }
-
-    const blockText = block.runs.map((r) => r.text).join('');
-    const hasTallScript = needsTallLineHeightForText(blockText);
-    const isRtl = block.direction === 'rtl';
-    const maxSpanSizePt = Math.max(
-      block.fontSizePt,
-      ...block.runs.map((span) => span.fontSizePt ?? block.fontSizePt)
-    );
-    const hasOversizedSpan = maxSpanSizePt > block.fontSizePt + 0.01;
-    // Use AT_LEAST for tall Indic/Arabic/Urdu/Math scripts and oversized spans so glyphs never clip
-    const lineRule =
-      hasOversizedSpan || hasTallScript ? LineRuleType.AT_LEAST : LineRuleType.EXACT;
-
-    const textRuns = buildDocxTextRuns(block.runs, block.fontSizePt, isRtl);
-    const alignment = resolveDocxAlignment(block.align, isRtl);
-
-    // Match imposition.ts line heights and spacing (1 pt = 20 twips)
-    if (block.kind === 'heading1') {
-      paragraphs.push(
-        new Paragraph({
-          bidirectional: isRtl,
-          alignment,
-          spacing: {
-            before: isFirst ? 0 : Math.round(block.fontSizePt * 13),
-            after: Math.round(block.fontSizePt * 6),
-            line: Math.round(maxSpanSizePt * (hasTallScript ? 1.42 : 1.24) * 20),
-            lineRule,
-          },
-          children: textRuns,
-        })
-      );
-      return;
-    }
-
-    if (block.kind === 'heading2') {
-      paragraphs.push(
-        new Paragraph({
-          bidirectional: isRtl,
-          alignment,
-          spacing: {
-            before: isFirst ? 0 : Math.round(block.fontSizePt * 11),
-            after: Math.round(block.fontSizePt * 5),
-            line: Math.round(maxSpanSizePt * (hasTallScript ? 1.42 : 1.26) * 20),
-            lineRule,
-          },
-          children: textRuns,
-        })
-      );
-      return;
-    }
-
-    const isList = block.kind === 'listItem';
-    const lineMult = block.lineHeightMult ?? (hasTallScript ? 1.56 : 1.38);
-    const beforeTwips =
-      block.spaceBeforePt !== undefined ? Math.round(block.spaceBeforePt * 20) : 0;
-    const afterTwips =
-      block.spaceAfterPt !== undefined
-        ? Math.round(block.spaceAfterPt * 20)
-        : Math.round(block.fontSizePt * (isList ? 0.28 : 0.44) * 20);
-
-    paragraphs.push(
-      new Paragraph({
-        bidirectional: isRtl,
-        alignment,
-        indent: isList
-          ? {
-              left: Math.round(((block.listIndentLevel ?? 0) + 1) * 200),
-              hanging: 140,
-            }
-          : undefined,
-        spacing: {
-          before: isFirst ? 0 : beforeTwips,
-          after: afterTwips,
-          line: Math.round(maxSpanSizePt * lineMult * 20),
-          lineRule,
-        },
-        children: textRuns,
-      })
-    );
-  });
+    paragraphs.push(buildTextBlockParagraph(block, isFirst));
+    idx++;
+  }
 
   return paragraphs;
 }
@@ -673,59 +892,58 @@ function buildPageNumberFooterParagraph(
     alignment: AlignmentType.CENTER,
     border: { top: FOOTER_RULE },
     spacing: {
-      before: pagesPerSheet === 6 ? 15 : 20,
+      before: pagesPerSheet === 6 ? 20 : 28,
       after: 0,
-      line: pagesPerSheet === 6 ? 150 : 165,
+      line: pagesPerSheet === 6 ? 140 : 155,
       lineRule: LineRuleType.EXACT,
     },
     children: [
       new TextRun({
         text: String(pageNumber),
         font: { ascii: 'Noto Sans', hAnsi: 'Noto Sans', cs: 'Noto Sans', eastAsia: 'Noto Sans' },
-        size: pagesPerSheet === 6 ? 13 : 15,
+        size: pagesPerSheet === 6 ? 13 : 14,
         color: '736B66',
       }),
     ],
   });
 }
 
-function buildQuadrantCell(
+/**
+ * Builds a single mini-page cell inside a true cols×rows fixed table (6 cells for 6-up, 4 for 4-up).
+ * Keeps all Word text, formatting, images, boxes, tables, and page numbers directly inside the cell
+ * with zero nested wrapper tables and zero page breaks inside cells.
+ */
+function buildMiniPageCell(
   slot: ImposedSlot,
-  isTopRow: boolean,
-  isBottomRow: boolean,
-  isLeftCol: boolean,
+  rowIdx: number,
+  colIdx: number,
+  rows: number,
+  cols: number,
+  cellWidthTwips: number,
+  gridSpec: PhysicalGridSpec,
   pagesPerSheet: PagesPerSheet,
   pageColumns: PageColumns,
   imageDataMap: Map<string, PreparedDocxImage>
 ): TableCell {
   const borders = {
-    top: isTopRow ? NO_BORDER : CUT_BORDER,
-    bottom: isBottomRow ? NO_BORDER : CUT_BORDER,
-    left: isLeftCol ? NO_BORDER : CUT_BORDER,
-    right: isLeftCol ? CUT_BORDER : NO_BORDER,
+    top: rowIdx === 0 ? NO_BORDER : CUT_BORDER,
+    bottom: rowIdx === rows - 1 ? NO_BORDER : CUT_BORDER,
+    left: colIdx === 0 ? NO_BORDER : CUT_BORDER,
+    right: colIdx === cols - 1 ? NO_BORDER : CUT_BORDER,
   };
 
-  // Full printable height matched to GEOMETRY_BY_LAYOUT in types.ts with zero watermark reserve
-  const padH = pagesPerSheet === 6 ? 300 : 360;
-  const padTop = pagesPerSheet === 6 ? 200 : 240;
-  const padBottom = pagesPerSheet === 6 ? 70 : 80;
-  const innerWidth = CELL_WIDTH_TWIPS - padH * 2;
-  const outerHeight = CELL_HEIGHT_TWIPS_BY_LAYOUT[pagesPerSheet];
-  const footerHeight = pagesPerSheet === 6 ? 210 : 240;
-  const bodyHeight = outerHeight - padTop - padBottom - footerHeight - 20;
+  const padH = gridSpec.cellPadXTwips;
+  const padTop = gridSpec.cellPadTopTwips;
+  const padBottom = gridSpec.cellPadBottomTwips;
+  const innerWidth = cellWidthTwips - padH * 2;
 
   if (slot.page.isBlank) {
     return new TableCell({
-      width: { size: CELL_WIDTH_TWIPS, type: WidthType.DXA },
+      width: { size: cellWidthTwips, type: WidthType.DXA },
       verticalAlign: VerticalAlign.TOP,
       margins: { top: padTop, bottom: padBottom, left: padH, right: padH },
       borders,
-      children: [
-        new Paragraph({
-          spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT },
-          children: [],
-        }),
-      ],
+      children: [buildMicroSpacerParagraph(1)],
     });
   }
 
@@ -734,14 +952,31 @@ function buildQuadrantCell(
   if (pageColumns === 2) {
     const leftLines = slot.page.lines.filter((l) => l.columnIndex === 0);
     const rightLines = slot.page.lines.filter((l) => l.columnIndex === 1);
-    const leftParas = blocksToParagraphs(groupLinesIntoEditableBlocks(leftLines), imageDataMap);
-    const rightParas = blocksToParagraphs(groupLinesIntoEditableBlocks(rightLines), imageDataMap);
     const halfInner = Math.floor(innerWidth / 2);
+    const rightHalfInner = innerWidth - halfInner;
+    const colPadTwips = gridSpec.columnGutterHalfTwips;
+    const leftParas = ensureEndsWithParagraph(
+      blocksToParagraphs(
+        groupLinesIntoEditableBlocks(leftLines),
+        imageDataMap,
+        halfInner - colPadTwips
+      )
+    );
+    const rightParas = ensureEndsWithParagraph(
+      blocksToParagraphs(
+        groupLinesIntoEditableBlocks(rightLines),
+        imageDataMap,
+        rightHalfInner - colPadTwips
+      )
+    );
+    const hasRightContent = rightLines.length > 0;
 
     bodyChildren = [
       new Table({
         width: { size: innerWidth, type: WidthType.DXA },
-        columnWidths: [halfInner, innerWidth - halfInner],
+        columnWidths: [halfInner, rightHalfInner],
+        margins: ZERO_TABLE_MARGINS,
+        indent: ZERO_TABLE_INDENT,
         layout: TableLayoutType.FIXED,
         borders: {
           top: NO_BORDER,
@@ -749,7 +984,7 @@ function buildQuadrantCell(
           left: NO_BORDER,
           right: NO_BORDER,
           insideHorizontal: NO_BORDER,
-          insideVertical: rightParas.length > 0 ? COL_DIVIDER : NO_BORDER,
+          insideVertical: NO_BORDER,
         },
         rows: [
           new TableRow({
@@ -758,26 +993,26 @@ function buildQuadrantCell(
               new TableCell({
                 width: { size: halfInner, type: WidthType.DXA },
                 verticalAlign: VerticalAlign.TOP,
-                margins: { top: 0, bottom: 0, left: 0, right: 90 },
+                margins: { top: 0, bottom: 0, left: 0, right: colPadTwips },
                 borders: {
                   top: NO_BORDER,
                   bottom: NO_BORDER,
                   left: NO_BORDER,
-                  right: rightParas.length > 0 ? COL_DIVIDER : NO_BORDER,
+                  right: hasRightContent ? COL_DIVIDER : NO_BORDER,
                 },
-                children: leftParas.length > 0 ? leftParas : [new Paragraph({ children: [] })],
+                children: leftParas,
               }),
               new TableCell({
-                width: { size: innerWidth - halfInner, type: WidthType.DXA },
+                width: { size: rightHalfInner, type: WidthType.DXA },
                 verticalAlign: VerticalAlign.TOP,
-                margins: { top: 0, bottom: 0, left: 90, right: 0 },
+                margins: { top: 0, bottom: 0, left: colPadTwips, right: 0 },
                 borders: {
                   top: NO_BORDER,
                   bottom: NO_BORDER,
-                  left: rightParas.length > 0 ? COL_DIVIDER : NO_BORDER,
+                  left: NO_BORDER,
                   right: NO_BORDER,
                 },
-                children: rightParas.length > 0 ? rightParas : [new Paragraph({ children: [] })],
+                children: rightParas,
               }),
             ],
           }),
@@ -785,64 +1020,22 @@ function buildQuadrantCell(
       }),
     ];
   } else {
-    bodyChildren = blocksToParagraphs(groupLinesIntoEditableBlocks(slot.page.lines), imageDataMap);
+    bodyChildren = blocksToParagraphs(
+      groupLinesIntoEditableBlocks(slot.page.lines),
+      imageDataMap,
+      innerWidth
+    );
   }
 
-  // Two-row inner layout pins the page number cleanly to the bottom with maximum body height
-  const innerLayoutTable = new Table({
-    width: { size: innerWidth, type: WidthType.DXA },
-    columnWidths: [innerWidth],
-    layout: TableLayoutType.FIXED,
-    borders: {
-      top: NO_BORDER,
-      bottom: NO_BORDER,
-      left: NO_BORDER,
-      right: NO_BORDER,
-      insideHorizontal: NO_BORDER,
-      insideVertical: NO_BORDER,
-    },
-    rows: [
-      new TableRow({
-        height: { value: bodyHeight, rule: HeightRule.EXACT },
-        cantSplit: true,
-        children: [
-          new TableCell({
-            width: { size: innerWidth, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.TOP,
-            margins: { top: 0, bottom: 0, left: 0, right: 0 },
-            borders: {
-              top: NO_BORDER,
-              bottom: NO_BORDER,
-              left: NO_BORDER,
-              right: NO_BORDER,
-            },
-            children: bodyChildren,
-          }),
-        ],
-      }),
-      new TableRow({
-        height: { value: footerHeight, rule: HeightRule.EXACT },
-        cantSplit: true,
-        children: [
-          new TableCell({
-            width: { size: innerWidth, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.BOTTOM,
-            margins: { top: 0, bottom: 0, left: 0, right: 0 },
-            borders: {
-              top: NO_BORDER,
-              bottom: NO_BORDER,
-              left: NO_BORDER,
-              right: NO_BORDER,
-            },
-            children: [buildPageNumberFooterParagraph(slot.pageNumber, pagesPerSheet)],
-          }),
-        ],
-      }),
-    ],
-  });
+  // Ending every cell directly with its page-number footer paragraph both pins the number below
+  // the content AND satisfies ECMA-376 (last child of <w:tc> must be <w:p>) with zero blank paragraphs.
+  const cellChildren: Array<Paragraph | Table> = [
+    ...bodyChildren,
+    buildPageNumberFooterParagraph(slot.pageNumber, pagesPerSheet),
+  ];
 
   return new TableCell({
-    width: { size: CELL_WIDTH_TWIPS, type: WidthType.DXA },
+    width: { size: cellWidthTwips, type: WidthType.DXA },
     verticalAlign: VerticalAlign.TOP,
     margins: {
       top: padTop,
@@ -851,38 +1044,64 @@ function buildQuadrantCell(
       right: padH,
     },
     borders,
-    children: [innerLayoutTable],
+    children: cellChildren,
   });
 }
 
+/**
+ * Builds EXACTLY one cols×rows fixed-layout Word table for a single physical sheet side:
+ * - 6-up: 3 columns × 2 rows = 6 cells (16270 × 11100 twips inside 287 × 200 mm printable area)
+ * - 4-up: 2 columns × 2 rows = 4 cells (16270 × 11100 twips inside 287 × 200 mm printable area)
+ * Reserves 238 twips (~11.9 pt) clearance below the table so Word never creates a blank page.
+ */
 function buildSheetTable(
   slots: ImposedSlot[],
+  cols: 2 | 3,
   rows: 2 | 3,
+  gridSpec: PhysicalGridSpec,
   pagesPerSheet: PagesPerSheet,
   pageColumns: PageColumns,
   imageDataMap: Map<string, PreparedDocxImage>
 ): Table {
-  const rowHeight = CELL_HEIGHT_TWIPS_BY_LAYOUT[pagesPerSheet];
+  const columnWidths = gridSpec.columnWidthsTwips;
+  const rowHeightTwips = gridSpec.rowHeightTwips;
   const tableRows: TableRow[] = [];
 
   for (let r = 0; r < rows; r++) {
-    const leftSlot = slots[r * 2];
-    const rightSlot = slots[r * 2 + 1];
+    const rowCells: TableCell[] = [];
+    for (let c = 0; c < cols; c++) {
+      const slot = slots[r * cols + c];
+      const cellWidth = columnWidths[c] ?? columnWidths[0];
+      rowCells.push(
+        buildMiniPageCell(
+          slot,
+          r,
+          c,
+          rows,
+          cols,
+          cellWidth,
+          gridSpec,
+          pagesPerSheet,
+          pageColumns,
+          imageDataMap
+        )
+      );
+    }
+
     tableRows.push(
       new TableRow({
-        height: { value: rowHeight, rule: HeightRule.EXACT },
+        height: { value: rowHeightTwips, rule: HeightRule.EXACT },
         cantSplit: true,
-        children: [
-          buildQuadrantCell(leftSlot, r === 0, r === rows - 1, true, pagesPerSheet, pageColumns, imageDataMap),
-          buildQuadrantCell(rightSlot, r === 0, r === rows - 1, false, pagesPerSheet, pageColumns, imageDataMap),
-        ],
+        children: rowCells,
       })
     );
   }
 
   return new Table({
-    width: { size: A4_WIDTH_TWIPS, type: WidthType.DXA },
-    columnWidths: [CELL_WIDTH_TWIPS, CELL_WIDTH_TWIPS],
+    width: { size: gridSpec.printableWidthTwips, type: WidthType.DXA },
+    columnWidths,
+    margins: ZERO_TABLE_MARGINS,
+    indent: ZERO_TABLE_INDENT,
     layout: TableLayoutType.FIXED,
     borders: {
       top: NO_BORDER,
@@ -896,8 +1115,15 @@ function buildSheetTable(
   });
 }
 
-function makeExactPageBreak(): Paragraph {
+/**
+ * Central physical-page boundary separator using `pageBreakBefore` + `keepNext` instead of `<w:br w:type="page"/>`.
+ * In ECMA-376 / Microsoft Word, `pageBreakBefore` collapses cleanly at the top of a page, preventing
+ * alternating blank pages even across varying printer drivers and DPI rounding.
+ */
+function buildPhysicalPageBreakParagraph(): Paragraph {
   return new Paragraph({
+    pageBreakBefore: true,
+    keepNext: true,
     spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT },
     children: [
       new TextRun({
@@ -905,7 +1131,6 @@ function makeExactPageBreak(): Paragraph {
         font: { ascii: 'Noto Sans', hAnsi: 'Noto Sans', cs: 'Noto Sans', eastAsia: 'Noto Sans' },
         size: 2,
       }),
-      new PageBreak(),
     ],
   });
 }
@@ -947,35 +1172,82 @@ export async function generatePrintDocx(plan: DocumentPlan): Promise<Blob> {
     }
   }
 
+  const docDefaultStyles = {
+    default: {
+      document: {
+        run: {
+          font: {
+            ascii: 'Noto Sans',
+            hAnsi: 'Noto Sans',
+            cs: 'Noto Sans',
+            eastAsia: 'Noto Sans',
+          },
+          size: Math.round(plan.fontSizePt * 2),
+          color: '1C1714',
+        },
+        paragraph: {
+          spacing: {
+            before: 0,
+            after: 0,
+            line: 240,
+            lineRule: LineRuleType.AUTO,
+          },
+        },
+      },
+    },
+  };
+
+  // Single source of truth for physical dimensions, margins, orientation, and grid
+  const gridSpec = derivePhysicalGridSpec(plan.geometry);
+
   if (isNormal) {
+    const physicalPages = buildNormalPhysicalPages(plan);
     const children: Array<Paragraph | Table> = [];
-    plan.contentPages.forEach((logicalPage, idx) => {
-      const paras = blocksToParagraphs(groupLinesIntoEditableBlocks(logicalPage.lines), imageDataMap);
-      children.push(...paras);
-      if (idx < plan.contentPages.length - 1) {
-        children.push(makeExactPageBreak());
+
+    for (const pPage of physicalPages) {
+      const grouped = groupLinesIntoEditableBlocks(pPage.logicalPage.lines);
+      const paras = blocksToParagraphs(grouped, imageDataMap, gridSpec.printableWidthTwips);
+
+      if (pPage.needsBreakBefore) {
+        const firstEl = paras[0];
+        if (firstEl instanceof Paragraph) {
+          // Rebuild first paragraph directly with pageBreakBefore (zero extra blank break paragraphs)
+          const firstBlock = grouped[0];
+          if (firstBlock && firstBlock.kind !== 'box' && firstBlock.kind !== 'table' && firstBlock.kind !== 'image') {
+            paras[0] = buildTextBlockParagraph(firstBlock, true, true);
+          } else {
+            children.push(buildPhysicalPageBreakParagraph());
+          }
+        } else {
+          children.push(buildPhysicalPageBreakParagraph());
+        }
       }
-    });
+
+      children.push(...paras);
+    }
 
     const doc = new Document({
       title: 'CJ PRINTFLOW — A4 Document',
-      description: 'Normal A4 Document (1 page per sheet)',
+      description: 'Normal A4 Portrait Document (1 page per sheet)',
       creator: 'CJ PRINTFLOW',
+      styles: docDefaultStyles,
       sections: [
         {
           properties: {
             page: {
               size: {
-                width: A4_WIDTH_TWIPS,
-                height: A4_HEIGHT_TWIPS,
+                width: gridSpec.paperWidthTwips,
+                height: gridSpec.paperHeightTwips,
+                orientation: PageOrientation.PORTRAIT,
+                code: gridSpec.paperCode,
               },
               margin: {
-                top: NORMAL_MARGIN_TWIPS,
-                right: NORMAL_MARGIN_TWIPS,
-                bottom: NORMAL_MARGIN_TWIPS,
-                left: NORMAL_MARGIN_TWIPS,
+                top: gridSpec.marginTopTwips,
+                right: gridSpec.marginRightTwips,
+                bottom: gridSpec.marginBottomTwips,
+                left: gridSpec.marginLeftTwips,
                 header: 0,
-                footer: 360,
+                footer: gridSpec.footerMarginTwips,
                 gutter: 0,
               },
             },
@@ -986,7 +1258,7 @@ export async function generatePrintDocx(plan: DocumentPlan): Promise<Blob> {
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
                   border: { top: FOOTER_RULE },
-                  spacing: { before: 40, after: 0 },
+                  spacing: { before: 40, after: 0, line: 200, lineRule: LineRuleType.AT_LEAST },
                   children: [
                     new TextRun({
                       font: { ascii: 'Noto Sans', hAnsi: 'Noto Sans', cs: 'Noto Sans', eastAsia: 'Noto Sans' },
@@ -1004,48 +1276,78 @@ export async function generatePrintDocx(plan: DocumentPlan): Promise<Blob> {
       ],
     });
 
-    return Packer.toBlob(doc);
+    const normalBlob = await Packer.toBlob(doc);
+    if (!normalBlob || normalBlob.size === 0) {
+      throw new Error('Generated Word document was empty. Please try again.');
+    }
+    return normalBlob.type === DOCX_MIME_TYPE
+      ? normalBlob
+      : new Blob([normalBlob], { type: DOCX_MIME_TYPE });
   }
 
+  // Central physical-page boundary manager:
+  // - Single section for the entire A4 Landscape document (ZERO unnecessary section breaks)
+  // - Exactly ONE cols×rows fixed table per physical side (6 cells for 6-up, 4 cells for 4-up)
+  // - Exactly ONE 1 pt pageBreakBefore+keepNext separator between consecutive sides (ZERO <w:br w:type="page"/>)
+  const physicalSides = buildMicroPhysicalSides(plan);
   const children: Array<Table | Paragraph> = [];
 
-  plan.sheets.forEach((sheet, sheetIdx) => {
-    children.push(buildSheetTable(sheet.front, sheet.rows, plan.pagesPerSheet, plan.pageColumns, imageDataMap));
-    children.push(makeExactPageBreak());
-    children.push(buildSheetTable(sheet.back, sheet.rows, plan.pagesPerSheet, plan.pageColumns, imageDataMap));
-
-    if (sheetIdx < plan.sheets.length - 1) {
-      children.push(makeExactPageBreak());
+  for (const side of physicalSides) {
+    if (side.needsBreakBefore) {
+      children.push(buildPhysicalPageBreakParagraph());
     }
-  });
+    children.push(
+      buildSheetTable(
+        side.slots,
+        side.cols,
+        side.rows,
+        gridSpec,
+        plan.pagesPerSheet,
+        plan.pageColumns,
+        imageDataMap
+      )
+    );
+  }
 
+  const gridDesc = plan.pagesPerSheet === 6 ? '3×2' : '2×2';
   const doc = new Document({
     title: 'CJ PRINTFLOW — Print-Ready A4 Document',
-    description: `Micro Layout (${plan.pagesPerSheet} pages per A4 sheet, ${plan.pageColumns === 2 ? 'two columns' : 'one column'}, duplex)`,
+    description: `Micro Layout (${plan.pagesPerSheet} pages per A4 Landscape sheet, ${gridDesc}, ${plan.pageColumns === 2 ? 'two columns' : 'one column'}, duplex)`,
     creator: 'CJ PRINTFLOW',
+    styles: docDefaultStyles,
     sections: [
       {
         properties: {
           page: {
             size: {
-              width: A4_WIDTH_TWIPS,
-              height: A4_HEIGHT_TWIPS,
+              // docx automatically swaps w:w and w:h for LANDSCAPE -> <w:pgSz w:w="16838" w:h="11906" w:orient="landscape" w:code="9"/>
+              width: A4_SHORT_TWIPS,
+              height: A4_LONG_TWIPS,
+              orientation: PageOrientation.LANDSCAPE,
+              code: gridSpec.paperCode,
             },
             margin: {
-              top: 0,
-              right: 0,
-              bottom: 0,
-              left: 0,
+              top: gridSpec.marginTopTwips,
+              right: gridSpec.marginRightTwips,
+              bottom: gridSpec.marginBottomTwips,
+              left: gridSpec.marginLeftTwips,
               header: 0,
               footer: 0,
               gutter: 0,
             },
           },
+          grid: { linePitch: 240 },
         },
         children,
       },
     ],
   });
 
-  return Packer.toBlob(doc);
+  const microBlob = await Packer.toBlob(doc);
+  if (!microBlob || microBlob.size === 0) {
+    throw new Error('Generated Word document was empty. Please try again.');
+  }
+  return microBlob.type === DOCX_MIME_TYPE
+    ? microBlob
+    : new Blob([microBlob], { type: DOCX_MIME_TYPE });
 }

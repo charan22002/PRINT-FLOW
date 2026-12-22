@@ -43,15 +43,17 @@ function makeDraftItems(seq: readonly number[], seedRef: React.MutableRefObject<
 
 function previewGridsFromDraft(validSeq: number[], pagesPerSheet: PagesPerSheet) {
   const pairs = deriveCardPairsFromSequence(validSeq);
-  const rows = pagesPerSheet === 6 ? 3 : 2;
+  const cols = pagesPerSheet === 6 ? 3 : 2;
+  const rows = 2;
   const frontNums: string[] = [];
   const backNums: string[] = [];
 
   for (let r = 0; r < rows; r++) {
-    const left = pairs[r * 2];
-    const right = pairs[r * 2 + 1];
-    frontNums.push(left ? String(left.front) : '–', right ? String(right.front) : '–');
-    backNums.push(left ? String(left.back) : '–', right ? String(right.back) : '–');
+    for (let c = 0; c < cols; c++) {
+      const card = pairs[r * cols + c];
+      frontNums.push(card ? String(card.front) : '–');
+      backNums.push(card ? String(card.back) : '–');
+    }
   }
 
   return { pairs, front: frontNums.join(', '), back: backNums.join(', ') };

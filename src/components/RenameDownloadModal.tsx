@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileText, X } from 'lucide-react';
-import { DEFAULT_PDF_FILENAME, normalizeDownloadFilename } from '../lib/pdfGenerator';
+import { AlertCircle, Download, FileText, Loader2, X } from 'lucide-react';
+import {
+  DEFAULT_DOCX_FILENAME,
+  DEFAULT_PDF_FILENAME,
+  normalizeDownloadFilename,
+} from '../lib/pdfGenerator';
 
 interface RenameDownloadModalProps {
   format: 'pdf' | 'docx' | null;
   defaultPdfName?: string;
+  defaultDocxName?: string;
   isBusy: boolean;
+  errorMessage?: string | null;
   onClose: () => void;
   onConfirm: (finalFilename: string) => void;
 }
@@ -13,7 +19,9 @@ interface RenameDownloadModalProps {
 export function RenameDownloadModal({
   format,
   defaultPdfName = '',
+  defaultDocxName = '',
   isBusy,
+  errorMessage = null,
   onClose,
   onConfirm,
 }: RenameDownloadModalProps) {
@@ -22,13 +30,13 @@ export function RenameDownloadModal({
 
   useEffect(() => {
     if (!format) return;
-    setNameInput(format === 'pdf' ? defaultPdfName : '');
+    setNameInput(format === 'pdf' ? defaultPdfName : defaultDocxName);
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [format, defaultPdfName]);
+  }, [format, defaultPdfName, defaultDocxName]);
 
   useEffect(() => {
     if (!format) return;
@@ -45,7 +53,9 @@ export function RenameDownloadModal({
   const isValidName = finalFilename.length > 0;
   const label = format === 'pdf' ? 'PDF' : 'Word';
   const placeholder =
-    format === 'pdf' ? DEFAULT_PDF_FILENAME.replace(/\.pdf$/i, '') : 'My Stories';
+    format === 'pdf'
+      ? DEFAULT_PDF_FILENAME.replace(/\.pdf$/i, '')
+      : DEFAULT_DOCX_FILENAME.replace(/\.docx$/i, '');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,6 +131,16 @@ export function RenameDownloadModal({
               )}
             </p>
           </div>
+
+          {errorMessage && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-red-500/40 bg-red-500/12 px-3 py-2.5 text-xs text-red-700 dark:text-red-200"
+            >
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500" aria-hidden="true" />
+              <span className="leading-snug">{errorMessage}</span>
+            </div>
+          )}
         </div>
 
         <div className="pf-divider flex items-center justify-end gap-2.5 border-t px-5 py-3.5">
@@ -137,8 +157,12 @@ export function RenameDownloadModal({
             disabled={isBusy || !isValidName}
             className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#FF6D29] px-4 text-xs font-semibold text-[#161316] transition-colors hover:bg-[#FF8043] disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isBusy ? 'Preparing...' : `Download ${label}`}</span>
+            {isBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{isBusy ? `Preparing ${label}...` : `Download ${label}`}</span>
           </button>
         </div>
       </form>

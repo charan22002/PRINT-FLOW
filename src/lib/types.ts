@@ -5,12 +5,15 @@ export type PageColumns = 1 | 2;
 export interface PageGeometry {
   mode: DocumentMode;
   pagesPerSheet: 1 | PagesPerSheet;
-  cols: 1 | 2;
+  orientation: 'portrait' | 'landscape';
+  cols: 1 | 2 | 3;
   rows: 1 | 2 | 3;
-  /** A4 width in PDF points (210 mm) */
+  /** A4 width in PDF points (210 mm portrait / 297 mm landscape) */
   sheetWidthPt: number;
-  /** A4 height in PDF points (297 mm) */
+  /** A4 height in PDF points (297 mm portrait / 210 mm landscape) */
   sheetHeightPt: number;
+  /** Outer safe printable margin around the imposed grid (pt) for ordinary A4 printers */
+  sheetMarginPt: number;
   /** Logical page cell width in PDF points */
   cellWidthPt: number;
   /** Logical page cell height in PDF points */
@@ -35,67 +38,75 @@ export interface PageGeometry {
   footerTextBottomPt: number;
 }
 
-const A4_WIDTH_PT = 595.28; // 210 mm
-const A4_HEIGHT_PT = 841.89; // 297 mm
+const A4_WIDTH_PT = 595.28; // 210 mm (11906 twips)
+const A4_HEIGHT_PT = 841.89; // 297 mm (16838 twips)
+const MICRO_SHEET_MARGIN_PT = 14.2; // ~5.01 mm (284 twips) safe non-borderless A4 printer margin
+const MICRO_ROW_HEIGHT_PT = 282.45; // 5649 twips (2 × 5649 = 11298 twips inside 11338 printable height)
 
 export const NORMAL_A4_GEOMETRY: PageGeometry = {
   mode: 'normal',
   pagesPerSheet: 1,
+  orientation: 'portrait',
   cols: 1,
   rows: 1,
   sheetWidthPt: A4_WIDTH_PT,
   sheetHeightPt: A4_HEIGHT_PT,
+  sheetMarginPt: 0,
   cellWidthPt: A4_WIDTH_PT,
   cellHeightPt: A4_HEIGHT_PT,
-  padXPt: 48,
-  padTopPt: 48,
-  padBottomPt: 48,
-  columnGutterPt: 18,
-  contentWidthPt: A4_WIDTH_PT - 96, // 499.28 pt
-  contentHeightPt: A4_HEIGHT_PT - 96, // 745.89 pt
+  padXPt: 28,
+  padTopPt: 26,
+  padBottomPt: 30,
+  columnGutterPt: 14,
+  contentWidthPt: A4_WIDTH_PT - 56, // 539.28 pt
+  contentHeightPt: A4_HEIGHT_PT - 56, // 785.89 pt
   footerFontSizePt: 8.5,
-  footerRuleBottomPt: 34,
-  footerTextBottomPt: 20,
+  footerRuleBottomPt: 22,
+  footerTextBottomPt: 11,
 };
 
 export const GEOMETRY_BY_LAYOUT: Record<PagesPerSheet, PageGeometry> = {
   4: {
     mode: 'xerox',
     pagesPerSheet: 4,
+    orientation: 'landscape',
     cols: 2,
     rows: 2,
-    sheetWidthPt: A4_WIDTH_PT,
-    sheetHeightPt: A4_HEIGHT_PT,
-    cellWidthPt: A4_WIDTH_PT / 2, // 297.64 pt (105 mm)
-    cellHeightPt: A4_HEIGHT_PT / 2, // 420.945 pt (148.5 mm)
-    padXPt: 18,
-    padTopPt: 16,
-    padBottomPt: 23,
-    columnGutterPt: 11,
-    contentWidthPt: A4_WIDTH_PT / 2 - 36, // 261.64 pt
-    contentHeightPt: A4_HEIGHT_PT / 2 - 39, // 381.945 pt
-    footerFontSizePt: 7.5,
-    footerRuleBottomPt: 17,
-    footerTextBottomPt: 7,
+    sheetWidthPt: A4_HEIGHT_PT, // 297 mm (16838 twips)
+    sheetHeightPt: A4_WIDTH_PT, // 210 mm (11906 twips)
+    sheetMarginPt: MICRO_SHEET_MARGIN_PT, // 5.01 mm (284 twips)
+    cellWidthPt: 406.75, // 8135 twips (143.49 mm)
+    cellHeightPt: MICRO_ROW_HEIGHT_PT, // 5649 twips (99.64 mm)
+    padXPt: 10,
+    padTopPt: 8,
+    padBottomPt: 14,
+    columnGutterPt: 8,
+    contentWidthPt: 386.75, // 406.75 - 20
+    contentHeightPt: MICRO_ROW_HEIGHT_PT - 22, // 260.45 pt
+    footerFontSizePt: 7,
+    footerRuleBottomPt: 11,
+    footerTextBottomPt: 3.5,
   },
   6: {
     mode: 'xerox',
     pagesPerSheet: 6,
-    cols: 2,
-    rows: 3,
-    sheetWidthPt: A4_WIDTH_PT,
-    sheetHeightPt: A4_HEIGHT_PT,
-    cellWidthPt: A4_WIDTH_PT / 2, // 297.64 pt (105 mm)
-    cellHeightPt: A4_HEIGHT_PT / 3, // 280.63 pt (99 mm)
-    padXPt: 15,
-    padTopPt: 12,
-    padBottomPt: 20,
-    columnGutterPt: 9,
-    contentWidthPt: A4_WIDTH_PT / 2 - 30, // 267.64 pt
-    contentHeightPt: A4_HEIGHT_PT / 3 - 32, // 248.63 pt
-    footerFontSizePt: 6.8,
-    footerRuleBottomPt: 14.5,
-    footerTextBottomPt: 5.5,
+    orientation: 'landscape',
+    cols: 3,
+    rows: 2,
+    sheetWidthPt: A4_HEIGHT_PT, // 297 mm (16838 twips)
+    sheetHeightPt: A4_WIDTH_PT, // 210 mm (11906 twips)
+    sheetMarginPt: MICRO_SHEET_MARGIN_PT, // 5.01 mm (284 twips)
+    cellWidthPt: 271.15, // 5423 twips (95.66 mm, matches narrowest col in [5423, 5424, 5423])
+    cellHeightPt: MICRO_ROW_HEIGHT_PT, // 5649 twips (99.64 mm)
+    padXPt: 8,
+    padTopPt: 7,
+    padBottomPt: 13,
+    columnGutterPt: 7,
+    contentWidthPt: 255.15, // 271.15 - 16
+    contentHeightPt: MICRO_ROW_HEIGHT_PT - 20, // 262.45 pt
+    footerFontSizePt: 6.4,
+    footerRuleBottomPt: 10,
+    footerTextBottomPt: 3,
   },
 };
 
@@ -317,8 +328,8 @@ export interface ImposedSlot {
   position: string;
   /** 0-indexed row from top (0..rows-1) */
   row: number;
-  /** 0-indexed column from left (0 | 1) */
-  col: 0 | 1;
+  /** 0-indexed column from left (0..cols-1) */
+  col: 0 | 1 | 2;
   side: 'front' | 'back';
   pageNumber: number;
   page: LogicalPage;
@@ -340,7 +351,9 @@ export interface DuplexSheet {
   sheetNumber: number;
   /** Layout used for this sheet */
   pagesPerSheet: PagesPerSheet;
-  /** Rows on this sheet (2 for 4-up, 3 for 6-up) */
+  /** Columns on this sheet (2 for 4-up, 3 for 6-up) */
+  cols: 2 | 3;
+  /** Rows on this sheet (2 for both 4-up and 6-up A4 Landscape) */
   rows: 2 | 3;
   /** Base offset for this repeating group */
   basePageOffset: number;

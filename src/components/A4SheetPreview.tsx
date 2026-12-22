@@ -18,8 +18,8 @@ interface A4SheetPreviewProps {
 }
 
 /**
- * Pixel-accurate proportional A4 preview sheet (210 mm × 297 mm) supporting
- * both 4-up (2×2) and 6-up (2×3) grids and 1/2 flowing vertical columns.
+ * Pixel-accurate proportional A4 preview sheet supporting A4 Landscape 4-up (2×2)
+ * and 6-up (3×2) grids inside safe 5 mm printer margins and 1/2 flowing columns.
  */
 export function A4SheetPreview({
   label,
@@ -58,16 +58,28 @@ export function A4SheetPreview({
   const fmtSlotNum = (slot: ImposedSlot | undefined) =>
     !slot || slot.page.isUnusedGridSlot ? '–' : String(slot.pageNumber);
 
-  const rowsArray = Array.from({ length: geometry.rows }, (_, r) => r);
-  const gridOrderText = rowsArray
-    .map((r) => `${fmtSlotNum(slots[r * 2])} | ${fmtSlotNum(slots[r * 2 + 1])}`)
-    .join('  ·  ');
+  const cols = geometry.cols;
+  const rows = geometry.rows;
+  const isLandscape = geometry.orientation === 'landscape' || geometry.sheetWidthPt > geometry.sheetHeightPt;
+  const rowsArray = Array.from({ length: rows }, (_, r) => r);
+  const colsArray = Array.from({ length: cols }, (_, c) => c);
+  const formatRowOrder = (r: number) =>
+    colsArray.map((c) => fmtSlotNum(slots[r * cols + c])).join(' | ');
+  const gridOrderText = rowsArray.map((r) => formatRowOrder(r)).join('  ·  ');
 
   const padX = geometry.padXPt * scale;
   const padTop = geometry.padTopPt * scale;
   const padBottom = geometry.padBottomPt * scale;
   const cellW = geometry.cellWidthPt * scale;
   const cellH = geometry.cellHeightPt * scale;
+  const gridWidthPt = geometry.cols * geometry.cellWidthPt;
+  const gridHeightPt = geometry.rows * geometry.cellHeightPt;
+  const offsetXPt = Math.max(0, (geometry.sheetWidthPt - gridWidthPt) / 2);
+  const offsetYPt = Math.max(0, (geometry.sheetHeightPt - gridHeightPt) / 2);
+  const offsetXPx = offsetXPt * scale;
+  const offsetYPx = offsetYPt * scale;
+  const gridWidthPx = gridWidthPt * scale;
+  const gridHeightPx = gridHeightPt * scale;
   const footerRuleBottom = geometry.footerRuleBottomPt * scale;
   const footerTextBottom = geometry.footerTextBottomPt * scale;
   const footerFontSize = geometry.footerFontSizePt * scale;
@@ -120,13 +132,21 @@ export function A4SheetPreview({
       <div className="printflow-scroll w-full overflow-x-auto pb-1.5">
         <div
           ref={sheetRef}
-          className="a4-sheet-shadow relative aspect-[210/297] overflow-hidden rounded-[6px] bg-[#FAF8F5]"
+          className={`a4-sheet-shadow relative overflow-hidden rounded-[6px] bg-[#FAF8F5] ${
+            isLandscape ? 'aspect-[297/210]' : 'aspect-[210/297]'
+          }`}
           style={{ width: `${Math.round(zoom * 100)}%`, minWidth: '100%' }}
         >
         <div
-          className={`relative grid h-full w-full grid-cols-2 ${
-            geometry.rows === 3 ? 'grid-rows-3' : 'grid-rows-2'
-          }`}
+          className="absolute grid"
+          style={{
+            left: `${offsetXPx}px`,
+            top: `${offsetYPx}px`,
+            width: `${gridWidthPx}px`,
+            height: `${gridHeightPx}px`,
+            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+          }}
         >
           {slots.map((slot) => {
             const isActive =
@@ -272,39 +292,51 @@ export function A4SheetPreview({
           })}
         </div>
 
-        {/* Vertical center dashed cut line + edge crop ticks */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l border-dashed border-[#B7AFA9]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-1/2 h-2 -translate-x-1/2 border-l border-[#7D736D]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-0 left-1/2 h-2 -translate-x-1/2 border-l border-[#7D736D]"
-        />
-
-        {/* Horizontal dashed cut lines for every row divider (1 line for 2×2, 2 lines for 2×3) */}
-        {Array.from({ length: geometry.rows - 1 }, (_, i) => {
-          const topPct = ((i + 1) / geometry.rows) * 100;
+        {/* Vertical dashed cut lines + edge crop ticks for every column divider */}
+        {Array.from({ length: cols - 1 }, (_, i) => {
+          const leftPx = offsetXPx + (i + 1) * cellW;
+          const tickPx = Math.min(8, Math.max(4, offsetYPx * 0.7 || 8));
           return (
-            <div key={i}>
+            <div key={`v-${i}`}>
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 -translate-y-1/2 border-t border-dashed border-[#B7AFA9]"
-                style={{ top: `${topPct}%` }}
+                className="pointer-events-none absolute -translate-x-1/2 border-l border-dashed border-[#B7AFA9]"
+                style={{ left: `${leftPx}px`, top: `${offsetYPx}px`, height: `${gridHeightPx}px` }}
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute left-0 w-2 -translate-y-1/2 border-t border-[#7D736D]"
-                style={{ top: `${topPct}%` }}
+                className="pointer-events-none absolute -translate-x-1/2 border-l border-[#7D736D]"
+                style={{ left: `${leftPx}px`, top: `${Math.max(0, offsetYPx - tickPx)}px`, height: `${tickPx}px` }}
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute right-0 w-2 -translate-y-1/2 border-t border-[#7D736D]"
-                style={{ top: `${topPct}%` }}
+                className="pointer-events-none absolute -translate-x-1/2 border-l border-[#7D736D]"
+                style={{ left: `${leftPx}px`, top: `${offsetYPx + gridHeightPx}px`, height: `${tickPx}px` }}
+              />
+            </div>
+          );
+        })}
+
+        {/* Horizontal dashed cut lines + edge crop ticks for every row divider */}
+        {Array.from({ length: rows - 1 }, (_, i) => {
+          const topPx = offsetYPx + (i + 1) * cellH;
+          const tickPx = Math.min(8, Math.max(4, offsetXPx * 0.7 || 8));
+          return (
+            <div key={`h-${i}`}>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -translate-y-1/2 border-t border-dashed border-[#B7AFA9]"
+                style={{ top: `${topPx}px`, left: `${offsetXPx}px`, width: `${gridWidthPx}px` }}
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -translate-y-1/2 border-t border-[#7D736D]"
+                style={{ top: `${topPx}px`, left: `${Math.max(0, offsetXPx - tickPx)}px`, width: `${tickPx}px` }}
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -translate-y-1/2 border-t border-[#7D736D]"
+                style={{ top: `${topPx}px`, left: `${offsetXPx + gridWidthPx}px`, width: `${tickPx}px` }}
               />
             </div>
           );
@@ -316,9 +348,7 @@ export function A4SheetPreview({
       <div className="pf-text-secondary flex items-center justify-between gap-2 px-0.5 text-xs">
         <span className="truncate">
           {label === 'Front Side'
-            ? rowsArray
-                .map((r) => `${fmtSlotNum(slots[r * 2])} | ${fmtSlotNum(slots[r * 2 + 1])}`)
-                .join(' · ')
+            ? rowsArray.map((r) => formatRowOrder(r)).join(' · ')
             : slots
                 .map((s) =>
                   s.page.isUnusedGridSlot ? 'Unused' : `Behind ${s.physicalBackPageNumber}`

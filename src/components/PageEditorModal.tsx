@@ -24,7 +24,9 @@ import {
 } from './RichTextEditor';
 import type { DocumentImage, RichBoxData, TextAlign } from '../lib/types';
 
-const FONT_SIZE_OPTIONS = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36] as const;
+const FONT_SIZE_OPTIONS = [
+  5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48,
+] as const;
 
 function snapFontSize(value: number): number {
   let closest: number = FONT_SIZE_OPTIONS[0];

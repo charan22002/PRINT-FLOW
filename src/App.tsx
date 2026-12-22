@@ -13,6 +13,7 @@ import {
   FileText,
   ImagePlus,
   Italic,
+  Loader2,
   MessageCircle,
   Minus,
   Plus,
@@ -45,7 +46,12 @@ import {
   serializePageToCanonical,
   validateSequenceTemplate,
 } from './lib/imposition';
-import { generatePrintPdf, triggerBrowserDownload } from './lib/pdfGenerator';
+import {
+  DOCX_MIME_TYPE,
+  PDF_MIME_TYPE,
+  generatePrintPdf,
+  triggerBrowserDownload,
+} from './lib/pdfGenerator';
 import { generatePrintDocx } from './lib/docxGenerator';
 import type {
   DocumentImage,
@@ -78,15 +84,19 @@ type ThemeMode = 'dark' | 'light';
 const STORAGE_KEY_TEXT = 'printflow_draft_text_v1';
 const STORAGE_KEY_THEME = 'printflow_theme_v1';
 const STORAGE_KEY_MODE = 'printflow_document_mode_v1';
-const STORAGE_KEY_FONT_SIZE = 'printflow_font_size_v1';
+const STORAGE_KEY_FONT_SIZE_NORMAL = 'printflow_font_size_normal_v1';
+const STORAGE_KEY_FONT_SIZE_MICRO = 'printflow_font_size_micro_v2';
 const STORAGE_KEY_LAYOUT = 'printflow_pages_per_sheet_v1';
 const STORAGE_KEY_COLUMNS = 'printflow_page_columns_v1';
 const STORAGE_KEY_SEQ_4 = 'printflow_cut_sequence_4_v1';
 const STORAGE_KEY_SEQ_6 = 'printflow_cut_sequence_6_v1';
-const MIN_FONT_SIZE = 7.5;
-const MAX_FONT_SIZE = 14;
-const DEFAULT_FONT_SIZE = 9;
-const FONT_SIZE_OPTIONS = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36] as const;
+const MIN_FONT_SIZE = 5;
+const MAX_FONT_SIZE = 48;
+const NORMAL_DEFAULT_FONT_SIZE = 9;
+const MICRO_DEFAULT_FONT_SIZE = 6;
+const FONT_SIZE_OPTIONS = [
+  5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48,
+] as const;
 
 function snapToFontSizeOption(value: number): number {
   let closest: number = FONT_SIZE_OPTIONS[0];
@@ -129,9 +139,11 @@ function readInitialMode(): DocumentMode {
   return 'xerox';
 }
 
-function readInitialFontSize(): number {
+function readInitialFontSizeForMode(mode: DocumentMode): number {
+  const key = mode === 'normal' ? STORAGE_KEY_FONT_SIZE_NORMAL : STORAGE_KEY_FONT_SIZE_MICRO;
+  const fallback = mode === 'normal' ? NORMAL_DEFAULT_FONT_SIZE : MICRO_DEFAULT_FONT_SIZE;
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY_FONT_SIZE);
+    const saved = window.localStorage.getItem(key);
     if (saved !== null) {
       const parsed = Number(saved);
       if (Number.isFinite(parsed) && parsed >= MIN_FONT_SIZE && parsed <= MAX_FONT_SIZE) {
@@ -141,7 +153,7 @@ function readInitialFontSize(): number {
   } catch {
     // Ignore storage access errors
   }
-  return DEFAULT_FONT_SIZE;
+  return fallback;
 }
 
 function readInitialLayout(): PagesPerSheet {
@@ -200,7 +212,11 @@ export default function App() {
   }));
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [documentMode, setDocumentMode] = useState<DocumentMode>(readInitialMode);
-  const [fontSizePt] = useState<number>(readInitialFontSize);
+  const [baseFontSizes, setBaseFontSizes] = useState<Record<DocumentMode, number>>(() => ({
+    normal: readInitialFontSizeForMode('normal'),
+    xerox: readInitialFontSizeForMode('xerox'),
+  }));
+  const fontSizePt = baseFontSizes[documentMode];
   const [pagesPerSheet, setPagesPerSheet] = useState<PagesPerSheet>(readInitialLayout);
   const [pageColumns, setPageColumns] = useState<PageColumns>(readInitialColumns);
   const [sequencesByLayout, setSequencesByLayout] = useState<Record<PagesPerSheet, number[]>>(
@@ -215,22 +231,25 @@ export default function App() {
   const [inspectedPageNumber, setInspectedPageNumber] = useState<number | null>(null);
   const [editingPageNumber, setEditingPageNumber] = useState<number | null>(null);
   const [renameModalFormat, setRenameModalFormat] = useState<'pdf' | 'docx' | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [preferredPdfName, setPreferredPdfName] = useState<string>('');
+  const [preferredDocxName, setPreferredDocxName] = useState<string>('');
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
-  const [selectionState, setSelectionState] = useState<ActiveFormatState>({
+  const [selectionState, setSelectionState] = useState<ActiveFormatState>(() => ({
     bold: false,
     italic: false,
     underline: false,
-    fontSizePt: DEFAULT_FONT_SIZE,
-  });
+    fontSizePt: readInitialFontSizeForMode(readInitialMode()),
+  }));
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(
     null
   );
   const editorRef = useRef<RichTextEditorHandle>(null);
   const historyRef = useRef<EditorHistoryState>(history);
   const lastTypingCommitRef = useRef<number>(0);
+  const exportInFlightRef = useRef<boolean>(false);
 
   historyRef.current = history;
 
@@ -276,11 +295,12 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY_FONT_SIZE, String(fontSizePt));
+      window.localStorage.setItem(STORAGE_KEY_FONT_SIZE_NORMAL, String(baseFontSizes.normal));
+      window.localStorage.setItem(STORAGE_KEY_FONT_SIZE_MICRO, String(baseFontSizes.xerox));
     } catch {
       // Ignore quota errors
     }
-  }, [fontSizePt]);
+  }, [baseFontSizes]);
 
   useEffect(() => {
     try {
@@ -346,7 +366,8 @@ export default function App() {
 
   useEffect(() => {
     if (!feedback) return;
-    const timer = window.setTimeout(() => setFeedback(null), 5000);
+    const duration = feedback.kind === 'error' ? 9000 : 5000;
+    const timer = window.setTimeout(() => setFeedback(null), duration);
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
@@ -381,40 +402,55 @@ export default function App() {
     plan.validation.allChecksPassed &&
     (isNormalMode ? plan.contentPages.length > 0 : plan.sheets.length > 0);
 
-  const buildExportFile = useCallback(
-    async (format: 'pdf' | 'docx', filename: string): Promise<File> => {
+  const buildExportBlob = useCallback(
+    async (format: 'pdf' | 'docx'): Promise<{ blob: Blob; mimeType: string }> => {
       if (format === 'pdf') {
         const pdfBytes = await generatePrintPdf(plan);
         const buffer = pdfBytes.buffer.slice(
           pdfBytes.byteOffset,
           pdfBytes.byteOffset + pdfBytes.byteLength
         ) as ArrayBuffer;
-        return new File([buffer], filename, { type: 'application/pdf' });
+        return { blob: new Blob([buffer], { type: PDF_MIME_TYPE }), mimeType: PDF_MIME_TYPE };
       }
       const docxBlob = await generatePrintDocx(plan);
-      return new File([docxBlob], filename, {
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      });
+      const safeDocx =
+        docxBlob.type === DOCX_MIME_TYPE
+          ? docxBlob
+          : new Blob([docxBlob], { type: DOCX_MIME_TYPE });
+      return { blob: safeDocx, mimeType: DOCX_MIME_TYPE };
     },
     [plan]
+  );
+
+  const buildExportFile = useCallback(
+    async (format: 'pdf' | 'docx', filename: string): Promise<File> => {
+      const { blob, mimeType } = await buildExportBlob(format);
+      return new File([blob], filename, { type: mimeType });
+    },
+    [buildExportBlob]
   );
 
   const handleConfirmDownload = useCallback(
     async (finalFilename: string) => {
       const format = renameModalFormat;
-      if (!format || !canDownload) return;
+      if (!format || !canDownload || exportInFlightRef.current) return;
 
+      exportInFlightRef.current = true;
       if (format === 'pdf') setIsExportingPdf(true);
       if (format === 'docx') setIsExportingDocx(true);
+      setDownloadError(null);
       setFeedback(null);
 
       try {
-        const file = await buildExportFile(format, finalFilename);
+        const { blob, mimeType } = await buildExportBlob(format);
         if (format === 'pdf') {
           setPreferredPdfName(finalFilename.replace(/\.pdf$/i, ''));
+        } else {
+          setPreferredDocxName(finalFilename.replace(/\.docx$/i, ''));
         }
-        triggerBrowserDownload(file, finalFilename);
+        triggerBrowserDownload(blob, finalFilename, mimeType);
         setRenameModalFormat(null);
+        setDownloadError(null);
         setFeedback({
           kind: 'success',
           message: isNormalMode
@@ -422,19 +458,23 @@ export default function App() {
             : `Downloaded ${finalFilename} (${plan.sheets.length * 2} A4 sides, ${plan.pagesPerSheet} pages/sheet, Micro Layout).`,
         });
       } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : `Unable to generate ${format.toUpperCase()}. Please try again.`;
+        console.error(`[PrintFlow] ${format.toUpperCase()} export failed:`, err);
+        setDownloadError(message);
         setFeedback({
           kind: 'error',
-          message:
-            err instanceof Error
-              ? err.message
-              : `Unable to generate ${format.toUpperCase()}. Please try again.`,
+          message,
         });
       } finally {
+        exportInFlightRef.current = false;
         setIsExportingPdf(false);
         setIsExportingDocx(false);
       }
     },
-    [renameModalFormat, canDownload, buildExportFile, isNormalMode, plan.contentPages.length, plan.sheets.length, plan.pagesPerSheet]
+    [renameModalFormat, canDownload, buildExportBlob, isNormalMode, plan.contentPages.length, plan.sheets.length, plan.pagesPerSheet]
   );
 
   const handleToggleTheme = () => {
@@ -442,6 +482,13 @@ export default function App() {
   };
 
   const activeFontSizeOption = snapToFontSizeOption(selectionState.fontSizePt);
+
+  const handleApplyFontSizeOption = (nextSize: number) => {
+    if (text.trim().length === 0) {
+      setBaseFontSizes((prev) => ({ ...prev, [documentMode]: nextSize }));
+    }
+    editorRef.current?.applyFontSize(nextSize);
+  };
 
   const handleStepSelectionFontSize = (direction: -1 | 1) => {
     const currentIdx = FONT_SIZE_OPTIONS.indexOf(
@@ -451,7 +498,7 @@ export default function App() {
       FONT_SIZE_OPTIONS.length - 1,
       Math.max(0, currentIdx + direction)
     );
-    editorRef.current?.applyFontSize(FONT_SIZE_OPTIONS[nextIdx]);
+    handleApplyFontSizeOption(FONT_SIZE_OPTIONS[nextIdx]);
   };
 
   const handleCanonicalChange = useCallback((nextText: string, commitImmediately = false) => {
@@ -595,6 +642,10 @@ export default function App() {
   const handleChangeMode = (nextMode: DocumentMode) => {
     if (nextMode === documentMode) return;
     setDocumentMode(nextMode);
+    setSelectionState((prev) => ({
+      ...prev,
+      fontSizePt: baseFontSizes[nextMode],
+    }));
     setActiveSheetIdx(0);
     setActiveNormalPageIdx(0);
     setHighlightedPage(null);
@@ -766,8 +817,14 @@ export default function App() {
         <Header
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          onDownloadPdf={() => setRenameModalFormat('pdf')}
-          onDownloadWord={() => setRenameModalFormat('docx')}
+          onDownloadPdf={() => {
+            setDownloadError(null);
+            setRenameModalFormat('pdf');
+          }}
+          onDownloadWord={() => {
+            setDownloadError(null);
+            setRenameModalFormat('docx');
+          }}
           canDownload={canDownload}
           isExportingPdf={isExportingPdf}
           isExportingDocx={isExportingDocx}
@@ -963,7 +1020,7 @@ export default function App() {
                       aria-label="Font size"
                       title="Font size"
                       value={activeFontSizeOption}
-                      onChange={(e) => editorRef.current?.applyFontSize(Number(e.target.value))}
+                      onChange={(e) => handleApplyFontSizeOption(Number(e.target.value))}
                       className="pf-text-primary h-9 cursor-pointer touch-manipulation rounded-md bg-transparent px-1 text-center font-mono text-xs tabular-nums focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF6D29] sm:h-8"
                     >
                       {FONT_SIZE_OPTIONS.map((size) => (
@@ -1107,7 +1164,7 @@ export default function App() {
                             : 'pf-text-secondary hover:bg-[var(--pf-chip-hover)] hover:text-[var(--pf-text)]'
                         }`}
                       >
-                        6 Pages (2×3)
+                        6 Pages (3×2)
                       </button>
                     </div>
                   </div>
@@ -1207,7 +1264,7 @@ export default function App() {
                       ? `A4 Portrait · 1 Page Per Sheet · Standard Margins · ${normalPageCount} Page${normalPageCount === 1 ? '' : 's'}`
                       : 'Paste text above to preview your A4 document.'
                     : currentSheet
-                      ? `A4 / ${pagesPerSheet} Pages Per Sheet (${pagesPerSheet === 6 ? '2×3' : '2×2'}) · ${pageColumns === 2 ? 'Two Columns' : 'One Column'} · Pages ${Math.min(...currentSheet.cutSequence)}–${Math.max(...currentSheet.cutSequence)}`
+                      ? `A4 Landscape / ${pagesPerSheet} Pages Per Sheet (${pagesPerSheet === 6 ? '3×2' : '2×2'}) · ${pageColumns === 2 ? 'Two Columns' : 'One Column'} · Pages ${Math.min(...currentSheet.cutSequence)}–${Math.max(...currentSheet.cutSequence)}`
                       : 'Paste text above to generate A4 front and back previews.'}
                 </p>
               </div>
@@ -1390,28 +1447,42 @@ export default function App() {
             <div className="flex w-full max-w-lg flex-col items-stretch gap-3 sm:w-auto sm:max-w-none sm:flex-row sm:items-center">
               <button
                 type="button"
-                onClick={() => setRenameModalFormat('pdf')}
-                disabled={!canDownload || isExportingPdf}
+                onClick={() => {
+                  setDownloadError(null);
+                  setRenameModalFormat('pdf');
+                }}
+                disabled={!canDownload || isExportingPdf || isExportingDocx}
                 className="inline-flex min-h-[48px] items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-[#FF6D29] px-7 text-sm font-semibold text-[#161316] shadow-[0_14px_34px_-12px_rgba(255,109,41,0.65)] transition-all duration-150 hover:bg-[#FF8043] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6D29] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pf-bg)] disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
               >
-                <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {isExportingPdf ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
                 <span>{isExportingPdf ? 'Generating PDF...' : 'Download PDF'}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setRenameModalFormat('docx')}
-                disabled={!canDownload || isExportingDocx}
+                onClick={() => {
+                  setDownloadError(null);
+                  setRenameModalFormat('docx');
+                }}
+                disabled={!canDownload || isExportingPdf || isExportingDocx}
                 className="pf-secondary-btn inline-flex min-h-[48px] items-center justify-center gap-2.5 whitespace-nowrap rounded-xl border px-7 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6D29] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pf-bg)] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {isExportingDocx ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
                 <span>{isExportingDocx ? 'Generating Word...' : 'Download Word'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsShareModalOpen(true)}
-                disabled={!canDownload}
+                disabled={!canDownload || isExportingPdf || isExportingDocx}
                 className="pf-chip inline-flex min-h-[48px] items-center justify-center gap-2.5 whitespace-nowrap rounded-xl border px-6 text-sm font-semibold hover:border-[#FF6D29]/55 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6D29] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pf-bg)] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <MessageCircle className="pf-accent-text h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1419,10 +1490,16 @@ export default function App() {
               </button>
             </div>
 
+            {text.trim().length > 0 && !plan.validation.allChecksPassed && (
+              <p role="alert" className="text-xs font-medium text-red-500">
+                {plan.validation.warnings[0] ?? 'Fix the layout or page sequence warning before downloading.'}
+              </p>
+            )}
+
             <p className="pf-text-muted text-xs">
               {isNormalMode
                 ? 'Standard A4 portrait pages · Print single-sided or double-sided normally.'
-                : 'Print double-sided on A4 · Flip on long edge · Cut along dashed lines.'}
+                : 'Print double-sided on A4 Landscape · Safe 5 mm printer margins · Cut along dashed lines.'}
             </p>
 
             {feedback && (
@@ -1481,8 +1558,13 @@ export default function App() {
         <RenameDownloadModal
           format={renameModalFormat}
           defaultPdfName={preferredPdfName}
+          defaultDocxName={preferredDocxName}
           isBusy={isExportingPdf || isExportingDocx}
-          onClose={() => setRenameModalFormat(null)}
+          errorMessage={downloadError}
+          onClose={() => {
+            setDownloadError(null);
+            setRenameModalFormat(null);
+          }}
           onConfirm={handleConfirmDownload}
         />
 
